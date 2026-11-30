@@ -7,12 +7,12 @@ class ApiConfig {
 
   static const String baseUrl = String.fromEnvironment(
     'API_BASE_URL',
-    defaultValue: 'https://immediate-direction-spec-sending.trycloudflare.com/api/v1',
+    defaultValue: 'http://192.168.0.106:8000/api/v1',
   );
 
   static const String wsBaseUrl = String.fromEnvironment(
     'WS_BASE_URL',
-    defaultValue: 'wss://immediate-direction-spec-sending.trycloudflare.com/ws',
+    defaultValue: 'ws://192.168.0.106:8000/ws',
   );
 
   static const Duration connectTimeout = Duration(seconds: 10);

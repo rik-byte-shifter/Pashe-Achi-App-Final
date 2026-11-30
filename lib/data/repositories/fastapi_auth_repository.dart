@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import '../../core/network/api_error.dart';
 import '../datasources/auth_local_data_source.dart';
 import '../datasources/auth_remote_data_source.dart';
 import '../models/auth_user.dart';
@@ -43,10 +44,19 @@ class FastApiAuthRepository implements AuthRepository {
       await _local.cacheUser(user);
       _setUser(user);
       return user;
+    } on ApiException catch (e) {
+      if (e.kind == ApiErrorKind.unauthorized || e.kind == ApiErrorKind.forbidden) {
+        await _local.clearSession();
+        _setUser(null);
+        return null;
+      }
+      final cached = await _local.readAnyCachedUser();
+      _setUser(cached);
+      return cached;
     } catch (_) {
-      await _local.clearSession();
-      _setUser(null);
-      return null;
+      final cached = await _local.readAnyCachedUser();
+      _setUser(cached);
+      return cached;
     }
   }
 

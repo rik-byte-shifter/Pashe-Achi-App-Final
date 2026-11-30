@@ -47,6 +47,16 @@ class AuthLocalDataSource {
   Future<AuthUser?> readCachedUser(String userId) async {
     final row = await _database.getCurrentUser(userId);
     if (row == null) return null;
+    return _toAuthUser(row);
+  }
+
+  Future<AuthUser?> readAnyCachedUser() async {
+    final row = await _database.getLatestUser();
+    if (row == null) return null;
+    return _toAuthUser(row);
+  }
+
+  AuthUser _toAuthUser(CachedUser row) {
     final roles = List<String>.from(jsonDecode(row.rolesJson) as List);
     return AuthUser(
       id: row.id,

@@ -79,6 +79,9 @@ BangalaBarta bangla_spam_sms smishing/
 Bangladesh Historical Rainfall and Meteorological/
 smartphone+dataset+for+human+activity+recognition+har+in+ambient+assisted+living+aal/
 
+# Local thesis / project report template (keep out of GitHub)
+PROJECT_TEMPLATE____DEPARTMENT_OF_ETE____RUET__Student_ updated/
+
 # Machine-specific Android SDK path
 /local.properties
 **/local.properties

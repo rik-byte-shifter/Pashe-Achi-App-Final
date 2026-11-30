@@ -70,9 +70,9 @@ class _LoginScreenState extends State<LoginScreen> {
           email: result.email ?? '',
         );
         if (!mounted) return;
-        Navigator.pushReplacement(
-          context,
+        Navigator.of(context).pushAndRemoveUntil(
           MaterialPageRoute(builder: (context) => const HomeScreen()),
+          (route) => false,
         );
       }
     } catch (e) {
@@ -113,9 +113,9 @@ class _LoginScreenState extends State<LoginScreen> {
           email: _emailController.text.trim(),
         );
         if (!mounted) return;
-        Navigator.pushReplacement(
-          context,
+        Navigator.of(context).pushAndRemoveUntil(
           MaterialPageRoute(builder: (context) => const HomeScreen()),
+          (route) => false,
         );
       }
     } catch (e) {

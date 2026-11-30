@@ -72,6 +72,9 @@ class AppDatabase extends _$AppDatabase {
   Future<CachedUser?> getCurrentUser(String id) =>
       (select(cachedUsers)..where((t) => t.id.equals(id))).getSingleOrNull();
 
+  Future<CachedUser?> getLatestUser() =>
+      (select(cachedUsers)..limit(1)).getSingleOrNull();
+
   Future<void> clearUsers() => delete(cachedUsers).go();
 }
 
