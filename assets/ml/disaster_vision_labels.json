@@ -1,0 +1,17 @@
+{
+  "depth": [
+    "dry",
+    "ankle",
+    "knee",
+    "waist",
+    "impassable"
+  ],
+  "hazard": [
+    "Waterlogging",
+    "Open Manhole",
+    "Live Wire",
+    "Fallen Tree or Pole",
+    "Road Blocked",
+    "Other"
+  ]
+}

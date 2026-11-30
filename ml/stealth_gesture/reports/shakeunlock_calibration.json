@@ -1,0 +1,34 @@
+{
+  "proxy_files": 519,
+  "peak_g": {
+    "p50": 3.4620358668283506,
+    "p90": 3.4621064907144823,
+    "p99": 3.4621064907144823,
+    "max": 3.4621064907144823
+  },
+  "triple_shake_triggers_total": {
+    "2.2": 2423,
+    "2.5": 2374,
+    "2.8": 2288,
+    "3.0": 1934,
+    "3.5": 0
+  },
+  "files_with_at_least_one_trigger": {
+    "2.2": 517,
+    "2.5": 515,
+    "2.8": 510,
+    "3.0": 473,
+    "3.5": 0
+  },
+  "recommended_shake_threshold_g": 3.0,
+  "current_app_threshold_g": 2.8,
+  "fall_model_on_shake": {
+    "windows": 14841,
+    "fall_hits_raw": 6373,
+    "fall_fp_rate_raw": 0.4294185027963075,
+    "shake_windows_suppressed": 9676,
+    "fall_hits_after_suppress": 2196,
+    "fall_fp_rate_after_suppress": 0.1479684657368102
+  },
+  "note": "ShakeUnlock is intentional phone shake; used to calibrate SOS shake, never as sos_gesture class"
+}

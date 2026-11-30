@@ -1,0 +1,8 @@
+{
+  "source": "D:\\All Projects\\pashe_achi_app_project\\ml\\stealth_gesture\\datasets\\uci_hapt",
+  "files": 1192,
+  "counts": {
+    "other": 1192
+  },
+  "note": "All activities mapped to other; no fall/run in UCI HAPT; capped 40/user"
+}

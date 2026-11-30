@@ -1,0 +1,13 @@
+{
+  "results": {
+    "uci_hapt": "ok",
+    "sisfall": "ok",
+    "shakeunlock": "ok"
+  },
+  "files": 5692,
+  "counts": {
+    "fall": 1798,
+    "other": 3820,
+    "run": 74
+  }
+}

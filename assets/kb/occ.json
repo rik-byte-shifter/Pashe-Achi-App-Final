@@ -1,0 +1,66 @@
+[
+  {
+    "name": "Dhaka Medical College Hospital — One-Stop Crisis Centre",
+    "lat": 23.7258,
+    "lng": 90.3976,
+    "city": "Dhaka",
+    "phone": "109",
+    "lastVerified": "2025-01"
+  },
+  {
+    "name": "Sir Salimullah Medical College (Mitford) — OCC",
+    "lat": 23.7104,
+    "lng": 90.3984,
+    "city": "Dhaka",
+    "phone": "109",
+    "lastVerified": "2025-01"
+  },
+  {
+    "name": "Bangabandhu Sheikh Mujib Medical University — OCC desk",
+    "lat": 23.7390,
+    "lng": 90.3940,
+    "city": "Dhaka",
+    "phone": "109",
+    "lastVerified": "2025-01"
+  },
+  {
+    "name": "Chittagong Medical College Hospital — One-Stop Crisis Centre",
+    "lat": 22.3592,
+    "lng": 91.8285,
+    "city": "Chittagong",
+    "phone": "109",
+    "lastVerified": "2025-01"
+  },
+  {
+    "name": "Rajshahi Medical College Hospital — OCC",
+    "lat": 24.3745,
+    "lng": 88.6042,
+    "city": "Rajshahi",
+    "phone": "109",
+    "lastVerified": "2025-01"
+  },
+  {
+    "name": "Sylhet MAG Osmani Medical College Hospital — OCC",
+    "lat": 24.8988,
+    "lng": 91.8546,
+    "city": "Sylhet",
+    "phone": "109",
+    "lastVerified": "2025-01"
+  },
+  {
+    "name": "Khulna Medical College Hospital — OCC",
+    "lat": 22.8456,
+    "lng": 89.5403,
+    "city": "Khulna",
+    "phone": "109",
+    "lastVerified": "2025-01"
+  },
+  {
+    "name": "Mymensingh Medical College Hospital — OCC",
+    "lat": 24.7481,
+    "lng": 90.4033,
+    "city": "Mymensingh",
+    "phone": "109",
+    "lastVerified": "2025-01"
+  }
+]

@@ -1,0 +1,14 @@
+{
+  "proxy_files": 519,
+  "other_hard_negatives": 208,
+  "subjects": 26,
+  "phone_models": [
+    "GTI9505",
+    "XT1032"
+  ],
+  "skipped": {
+    "missing_gyro": 60,
+    "too_short": 1
+  },
+  "note": "PROXY + capped other hard-negatives; never sos_gesture"
+}

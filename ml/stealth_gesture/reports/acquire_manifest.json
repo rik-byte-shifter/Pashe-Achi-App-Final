@@ -1,0 +1,19 @@
+{
+  "uci_hapt": {
+    "ok": true,
+    "info": "https://archive.ics.uci.edu/static/public/341/smartphone+based+recognition+of+human+activities+and+postural+transitions.zip"
+  },
+  "sisfall": {
+    "ok": true,
+    "info": "https://huggingface.co/datasets/Trupal7/Sisfall_Dataset/resolve/main/SisFall_dataset.zip"
+  },
+  "shakeunlock": {
+    "ok": false,
+    "acc": "https://www.usmile.at/sites/default/files/datasets/shakeunlock/ShakeUnlock_acceleration.zip: 404 Client Error: Not Found for url: https://usmile.at/sites/default/files/datasets/shakeunlock/ShakeUnlock_acceleration.zip; https://usmile.at/sites/default/files/datasets/shakeunlock/ShakeUnlock_acceleration.zip: 404 Client Error: Not Found for url: https://usmile.at/sites/default/files/datasets/shakeunlock/ShakeUnlock_acceleration.zip; https://www.usmile.at/sites/default/files/dataset/ShakeUnlock_acceleration.zip: 404 Client Error: Not Found for url: https://usmile.at/sites/default/files/dataset/ShakeUnlock_acceleration.zip",
+    "gyro": "https://www.usmile.at/sites/default/files/datasets/shakeunlock/ShakeUnlock_gyroscope.zip: 404 Client Error: Not Found for url: https://usmile.at/sites/default/files/datasets/shakeunlock/ShakeUnlock_gyroscope.zip; https://usmile.at/sites/default/files/datasets/shakeunlock/ShakeUnlock_gyroscope.zip: 404 Client Error: Not Found for url: https://usmile.at/sites/default/files/datasets/shakeunlock/ShakeUnlock_gyroscope.zip; https://www.usmile.at/sites/default/files/dataset/ShakeUnlock_gyroscope.zip: 404 Client Error: Not Found for url: https://usmile.at/sites/default/files/dataset/ShakeUnlock_gyroscope.zip"
+  },
+  "mobiact": {
+    "ok": false,
+    "info": "skipped: requires email agreement at bmi.hmu.gr; using SisFall instead"
+  }
+}

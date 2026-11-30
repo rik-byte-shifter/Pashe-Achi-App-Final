@@ -1,0 +1,11 @@
+{
+  "files_seen": 4505,
+  "files_written": 4505,
+  "counts": {
+    "other": 2633,
+    "run": 74,
+    "fall": 1798
+  },
+  "subjects": 38,
+  "note": "Waist IMU; ADXL+ITG; 200Hz->50Hz; D03/D04=run; F*=fall"
+}

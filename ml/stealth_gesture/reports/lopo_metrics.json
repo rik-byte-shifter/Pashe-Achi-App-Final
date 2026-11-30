@@ -1,0 +1,152 @@
+{
+  "folds": [
+    {
+      "fold": 1,
+      "held_out": "sisSA01",
+      "n_test": 2225
+    },
+    {
+      "fold": 2,
+      "held_out": "sisSA02",
+      "n_test": 2225
+    },
+    {
+      "fold": 3,
+      "held_out": "sisSA03",
+      "n_test": 2225
+    },
+    {
+      "fold": 4,
+      "held_out": "sisSA04",
+      "n_test": 2225
+    },
+    {
+      "fold": 5,
+      "held_out": "sisSA05",
+      "n_test": 2225
+    },
+    {
+      "fold": 6,
+      "held_out": "sisSA06",
+      "n_test": 2225
+    },
+    {
+      "fold": 7,
+      "held_out": "sisSA07",
+      "n_test": 2225
+    },
+    {
+      "fold": 8,
+      "held_out": "sisSA08",
+      "n_test": 2225
+    },
+    {
+      "fold": 9,
+      "held_out": "sisSA09",
+      "n_test": 2225
+    },
+    {
+      "fold": 10,
+      "held_out": "sisSA10",
+      "n_test": 2225
+    },
+    {
+      "fold": 11,
+      "held_out": "sisSA11",
+      "n_test": 2225
+    },
+    {
+      "fold": 12,
+      "held_out": "sisSA12",
+      "n_test": 2225
+    }
+  ],
+  "subjects_eval": [
+    "sisSA01",
+    "sisSA02",
+    "sisSA03",
+    "sisSA04",
+    "sisSA05",
+    "sisSA06",
+    "sisSA07",
+    "sisSA08",
+    "sisSA09",
+    "sisSA10",
+    "sisSA11",
+    "sisSA12"
+  ],
+  "classification_report": {
+    "other": {
+      "precision": 0.27663068981698735,
+      "recall": 0.81875,
+      "f1-score": 0.41353910908453173,
+      "support": 1440.0
+    },
+    "run": {
+      "precision": 0.7440212577502214,
+      "recall": 0.875,
+      "f1-score": 0.8042125418860699,
+      "support": 960.0
+    },
+    "fall": {
+      "precision": 0.9823548735276174,
+      "recall": 0.861440329218107,
+      "f1-score": 0.9179328641276941,
+      "support": 24300.0
+    },
+    "accuracy": 0.859625468164794,
+    "macro avg": {
+      "precision": 0.667668940364942,
+      "recall": 0.851730109739369,
+      "f1-score": 0.7118948383660987,
+      "support": 26700.0
+    },
+    "weighted avg": {
+      "precision": 0.9357240459736995,
+      "recall": 0.859625468164794,
+      "f1-score": 0.8866407848537573,
+      "support": 26700.0
+    }
+  },
+  "confusion_matrix": [
+    [
+      1179,
+      3,
+      258
+    ],
+    [
+      2,
+      840,
+      118
+    ],
+    [
+      3081,
+      286,
+      20933
+    ]
+  ],
+  "fall_f1": 0.9179328641276941,
+  "fall_recall": 0.861440329218107,
+  "fp_fall_rate_from_other": 0.17916666666666667,
+  "macro_f1": 0.7118948383660987,
+  "window_counts": {
+    "2": 24300,
+    "0": 1440,
+    "1": 960
+  },
+  "gate_ok": false,
+  "gate_reason": "other\u2192fall FP rate 0.179 > 0.15",
+  "labels": [
+    "other",
+    "run",
+    "fall"
+  ],
+  "scaling": {
+    "acc": "/9.81",
+    "gyro": "/5.0"
+  },
+  "window": {
+    "win": 100,
+    "step": 25
+  }
+}

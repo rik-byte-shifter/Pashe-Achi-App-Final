@@ -1,0 +1,15 @@
+{
+  "labels": [
+    "Scream",
+    "Shout",
+    "Glass Break",
+    "Gunshot",
+    "Vehicle Crash",
+    "Siren",
+    "Other"
+  ],
+  "source": "ESC-50",
+  "sample_rate": 16000,
+  "samples": 16000,
+  "note": "Companion to YAMNet (AudioSet). AudioSet WAVs were not present locally."
+}

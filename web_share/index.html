@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Pashe Achi — Live SOS Share</title>
+  <style>
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: #0d1117;
+      color: #f0f6fc;
+      display: flex;
+      min-height: 100vh;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+    }
+    .card {
+      max-width: 520px;
+      width: 100%;
+      background: #161b22;
+      border: 1px solid #30363d;
+      border-radius: 16px;
+      padding: 24px;
+    }
+    h1 { margin: 0 0 8px; font-size: 20px; }
+    .muted { color: #8b949e; font-size: 14px; }
+    .status {
+      display: inline-block;
+      margin: 12px 0;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      background: #da3633;
+      color: #fff;
+    }
+    .status.resolved { background: #238636; }
+    a.btn {
+      display: inline-block;
+      margin-top: 14px;
+      padding: 10px 16px;
+      border-radius: 10px;
+      background: #1f6feb;
+      color: #fff;
+      text-decoration: none;
+      font-weight: 600;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Pashe Achi — Live SOS Share</h1>
+    <div id="statusBadge" class="status">Loading…</div>
+    <p id="summary" class="muted">Connecting to live location feed…</p>
+    <p id="coords" class="muted"></p>
+    <p id="updated" class="muted"></p>
+    <a id="mapLink" class="btn" href="#" target="_blank" rel="noopener noreferrer" style="display:none;">
+      Open in Google Maps
+    </a>
+  </div>
+  <script>
+    (function () {
+      const params = new URLSearchParams(window.location.search);
+      const token = params.get('token') || window.location.pathname.split('/').filter(Boolean).pop();
+      const apiBase = (params.get('api') || '/api/v1').replace(/\/+$/, '');
+      const statusEl = document.getElementById('statusBadge');
+      const summaryEl = document.getElementById('summary');
+      const coordsEl = document.getElementById('coords');
+      const updatedEl = document.getElementById('updated');
+      const mapLinkEl = document.getElementById('mapLink');
+
+      if (!token) {
+        statusEl.textContent = 'Invalid link';
+        summaryEl.textContent = 'No SOS share token was provided in this URL.';
+        return;
+      }
+
+      async function poll() {
+        try {
+          const res = await fetch(`${apiBase}/public/sos-share/${encodeURIComponent(token)}`, {
+            cache: 'no-store'
+          });
+          if (!res.ok) {
+            statusEl.textContent = res.status === 410 ? 'Expired / Revoked' : 'Unavailable';
+            summaryEl.textContent = 'This live SOS share link is inactive or no longer valid.';
+            return;
+          }
+          const data = await res.json();
+          const active = data.status === 'active' || data.active === true;
+          statusEl.textContent = active ? 'ACTIVE SOS' : (data.status || 'Resolved');
+          statusEl.className = active ? 'status' : 'status resolved';
+          summaryEl.textContent = data.message || 'Live location sharing is enabled for this emergency.';
+          if (typeof data.latitude === 'number' && typeof data.longitude === 'number') {
+            coordsEl.textContent = `Coordinates: ${data.latitude.toFixed(5)}, ${data.longitude.toFixed(5)}`;
+            mapLinkEl.href = `https://www.google.com/maps?q=${data.latitude},${data.longitude}`;
+            mapLinkEl.style.display = 'inline-block';
+          }
+          if (data.updated_at) {
+            updatedEl.textContent = `Last update: ${new Date(data.updated_at).toLocaleString()}`;
+          }
+        } catch (err) {
+          summaryEl.textContent = 'Unable to reach tracking server. Retrying…';
+        }
+      }
+
+      poll();
+      setInterval(poll, 10000);
+    })();
+  </script>
+</body>
+</html>

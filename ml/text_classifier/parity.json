@@ -1,0 +1,62 @@
+[
+  {
+    "text": "Suspicious group observed roaming near Rangpur Cantonment boundary wall.",
+    "label": "Suspicious Activity",
+    "confidence": 0.11430313599341667
+  },
+  {
+    "text": "rampura bridge er upor theke chintai hoyeche, chaku dekhay wallet niye geche.",
+    "label": "Robbery",
+    "confidence": 0.14221595197091247
+  },
+  {
+    "text": "motijheel bank er samne dujon er moddhe maramari lege ekjon roktakto.",
+    "label": "Robbery",
+    "confidence": 0.09967866556070595
+  },
+  {
+    "text": "Being followed by an unknown man on foot through quiet residential alley in Sector 11.",
+    "label": "Fire",
+    "confidence": 0.11312310989180538
+  },
+  {
+    "text": "chittagong road signpost e bus r truck mukhomukhi accident.",
+    "label": "Traffic Accident",
+    "confidence": 0.3541605199887975
+  },
+  {
+    "text": "খিলগাঁও তালতলা রোডে খোলা ম্যানহোলে লাল কাপড়ের নিশানা ঝুলিয়ে রাখা হয়েছে।",
+    "label": "Open Manhole",
+    "confidence": 0.13230920715328423
+  },
+  {
+    "text": "Severe storm causing heavy damage to tin roofs and billboards in Patuakhali.",
+    "label": "Fallen Tree or Pole",
+    "confidence": 0.0883364897058852
+  },
+  {
+    "text": "A guy on a black scooter has been following my rickshaw from Kakrail to Bijoynagar.",
+    "label": "Stalking / Being followed",
+    "confidence": 0.09483488358315215
+  },
+  {
+    "text": "বাড্ডা লিংক রোডে একটি বাসে গ্যাস সিলিন্ডার বিস্ফোরণে আগুন ধরে গেছে।",
+    "label": "Fire",
+    "confidence": 0.13031131727606438
+  },
+  {
+    "text": "আজিমপুর বাসস্ট্যান্ডে বাসে ওঠার সময় কিছু বখাটে মেয়েদের উত্ত্যক্ত করছে।",
+    "label": "Robbery",
+    "confidence": 0.10299538448302169
+  },
+  {
+    "text": "বসুন্ধরা আবাসিক গেটে এক পথচারীর ব্যাগ কেটে মানিব্যাগ নিয়ে গেছে ছিনতাইকারী।",
+    "label": "Robbery",
+    "confidence": 0.15485625201000836
+  },
+  {
+    "text": "রংপুর পায়রা চত্বরে ডাস্টবিনের ময়লা রাস্তায় উপচে তীব্র দুর্গন্ধে হাঁটা দায়।",
+    "label": "Other",
+    "confidence": 0.2302821515537333
+  }
+]

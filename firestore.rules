@@ -1,0 +1,407 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isChatParticipant(threadId) {
+      return isSignedIn()
+        && request.auth.uid in get(/databases/$(database)/documents/chat_threads/$(threadId)).data.participants;
+    }
+
+    function allowedAlertType(value) {
+      return value in [
+        'Robbery',
+        'Assault',
+        'Suspicious Activity',
+        'Harassment',
+        'Stalking / Being followed',
+        'Traffic Accident',
+        'Fire',
+        'Natural Disaster',
+        'Waterlogging',
+        'Open Manhole',
+        'Fallen Tree or Pole',
+        'Live Wire',
+        'Road Blocked',
+        'Other',
+        'Emergency SOS'
+      ];
+    }
+
+    function allowedDepth(value) {
+      return value in ['dry', 'ankle', 'knee', 'waist', 'impassable'];
+    }
+
+    function canNotifyTarget(targetUid) {
+      // Peer chat OR trusted circle (Spark-safe; no stranger fanout).
+      return exists(/databases/$(database)/documents/chat_threads/$(request.auth.uid + '_' + targetUid))
+        || exists(/databases/$(database)/documents/chat_threads/$(targetUid + '_' + request.auth.uid))
+        || exists(/databases/$(database)/documents/circle_links/$(request.auth.uid + '_' + targetUid))
+        || exists(/databases/$(database)/documents/circle_links/$(targetUid + '_' + request.auth.uid));
+    }
+
+    function dangerServerFields() {
+      return [
+        'ai',
+        'trust',
+        'status',
+        'clusterId',
+        'verified',
+        'moderation',
+        'imageModeration',
+        'imageBlurred',
+        'confirmCount',
+        'denyCount',
+        'outcome',
+        'isDuplicate'
+      ];
+    }
+
+    function isAlertOwner(alertId) {
+      return request.auth.uid == resource.data.userId
+        || (
+          resource.data.userId == 'anon'
+          && exists(/databases/$(database)/documents/danger_alerts/$(alertId)/private/owner)
+          && get(/databases/$(database)/documents/danger_alerts/$(alertId)/private/owner).data.ownerUid == request.auth.uid
+        );
+    }
+
+    function freshTimestamp(value) {
+      return value is timestamp
+        && value > request.time - duration.value(5, 'm')
+        && value < request.time + duration.value(5, 'm');
+    }
+
+    match /users/{userId} {
+      allow read, write: if isOwner(userId);
+
+      match /invites/{nonce} {
+        allow create, delete: if isOwner(userId);
+        allow read, update: if false;
+      }
+    }
+
+    match /user_presence/{userId} {
+      allow read: if isSignedIn();
+
+      allow create, update: if isOwner(userId)
+        && request.resource.data.keys().hasOnly(['geohash', 'isOnline', 'lastSeen', 'updatedAt'])
+        && request.resource.data.isOnline is bool
+        && (
+          !('geohash' in request.resource.data)
+          || (
+            request.resource.data.geohash is string
+            && request.resource.data.geohash.size() == 6
+          )
+        );
+
+      allow delete: if isOwner(userId);
+    }
+
+    match /users_public/{userId} {
+      allow read: if isSignedIn();
+      allow create, update, delete: if isOwner(userId);
+    }
+
+    match /danger_alerts/{alertId} {
+      allow read: if isSignedIn();
+
+      allow create: if isSignedIn()
+        && (
+          request.resource.data.userId == request.auth.uid
+          || (
+            request.resource.data.userId == 'anon'
+            && request.resource.data.userName == 'Anonymous'
+            && getAfter(/databases/$(database)/documents/danger_alerts/$(alertId)/private/owner).data.ownerUid == request.auth.uid
+          )
+        )
+        && request.resource.data.isActive == true
+        && request.resource.data.severity is int
+        && request.resource.data.severity >= 1
+        && request.resource.data.severity <= 5
+        && allowedAlertType(request.resource.data.alertType)
+        && request.resource.data.title is string
+        && request.resource.data.title.size() > 0
+        && request.resource.data.title.size() <= 120
+        && request.resource.data.description is string
+        && request.resource.data.description.size() > 0
+        && request.resource.data.description.size() <= 1000
+        && request.resource.data.location is latlng
+        && request.resource.data.geohash is string
+        && request.resource.data.geohash.size() == 9
+        && freshTimestamp(request.resource.data.timestamp)
+        && (
+          request.resource.data.keys().hasOnly([
+            'userId', 'userName', 'title', 'description', 'location',
+            'locationName', 'timestamp', 'alertType', 'severity', 'isActive', 'geohash'
+          ])
+          || request.resource.data.keys().hasOnly([
+            'userId', 'userName', 'title', 'description', 'location',
+            'locationName', 'timestamp', 'alertType', 'severity', 'isActive', 'geohash', 'imageUrl'
+          ])
+          || request.resource.data.keys().hasOnly([
+            'userId', 'userName', 'title', 'description', 'location',
+            'locationName', 'timestamp', 'alertType', 'severity', 'isActive', 'geohash', 'depth'
+          ])
+          || request.resource.data.keys().hasOnly([
+            'userId', 'userName', 'title', 'description', 'location',
+            'locationName', 'timestamp', 'alertType', 'severity', 'isActive', 'geohash', 'imageUrl', 'depth'
+          ])
+        )
+        && (
+          !('depth' in request.resource.data)
+          || (
+            request.resource.data.alertType == 'Waterlogging'
+            && allowedDepth(request.resource.data.depth)
+          )
+        )
+        && !request.resource.data.keys().hasAny(dangerServerFields());
+
+      allow update: if isSignedIn()
+        && isAlertOwner(alertId)
+        && request.resource.data.userId == resource.data.userId
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'title', 'description', 'locationName', 'isActive', 'severity', 'alertType', 'imageUrl'
+        ])
+        && !request.resource.data.keys().hasAny(dangerServerFields());
+
+      allow delete: if isSignedIn() && isAlertOwner(alertId);
+
+      match /private/owner {
+        allow create: if isSignedIn() && request.resource.data.ownerUid == request.auth.uid;
+        allow read: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+        allow update, delete: if false;
+      }
+
+      match /votes/{voteUserId} {
+        allow read: if isSignedIn();
+        allow create: if isSignedIn()
+          && request.auth.uid == voteUserId
+          && request.resource.data.choice in ['confirm', 'deny', 'resolved']
+          && request.resource.data.createdAt == request.time;
+        allow update, delete: if false;
+      }
+    }
+
+    match /sos_alerts/{sosId} {
+      function canReadSos() {
+        return isSignedIn() && (
+          request.auth.uid == resource.data.userId
+          || exists(/databases/$(database)/documents/sos_access/$(resource.data.userId)/readers/$(request.auth.uid))
+        );
+      }
+
+      allow read: if canReadSos();
+
+      allow create: if isSignedIn()
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.location is latlng
+        && request.resource.data.geohash is string
+        && request.resource.data.geohash.size() == 9
+        && request.resource.data.message is string
+        && request.resource.data.message.size() <= 500
+        && freshTimestamp(request.resource.data.timestamp);
+
+      allow update, delete: if isSignedIn() && request.auth.uid == resource.data.userId;
+    }
+
+    match /sos_access/{ownerId}/readers/{readerId} {
+      allow read, write: if false;
+    }
+
+    match /emergency_contacts/{contactId} {
+      allow read: if isSignedIn() && request.auth.uid == resource.data.userId;
+      allow create: if isSignedIn() && request.auth.uid == request.resource.data.userId;
+      allow update, delete: if isSignedIn() && request.auth.uid == resource.data.userId;
+    }
+
+    match /reports/{reportId} {
+      // Community feedback list is visible to signed-in users.
+      allow read: if isSignedIn();
+
+      allow create: if isSignedIn()
+        && request.auth.uid == request.resource.data.userId
+        && request.resource.data.status == 'pending';
+
+      allow update, delete: if isSignedIn() && request.auth.uid == resource.data.userId;
+    }
+
+    match /sos_shares/{token} {
+      allow get: if resource.data.expiresAt > request.time
+        && resource.data.keys().hasOnly(['ownerUid', 'createdAt', 'expiresAt', 'lastLoc', 'lastAt', 'status', 'alertId']);
+      allow list: if false;
+      allow create: if isSignedIn()
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.status == 'active'
+        && request.resource.data.keys().hasOnly(['ownerUid', 'createdAt', 'expiresAt', 'lastLoc', 'lastAt', 'status', 'alertId']);
+      allow update: if isSignedIn()
+        && resource.data.ownerUid == request.auth.uid
+        && request.resource.data.ownerUid == resource.data.ownerUid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastLoc', 'lastAt', 'status']);
+      allow delete: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+    }
+
+    match /user_notifications/{userId}/items/{notificationId} {
+      allow read: if isOwner(userId);
+
+      // Cross-user notifications only when the pair already shares a chat thread.
+      // Hazard/SOS fanout for closed apps uses FCM topics from GitHub Actions.
+      allow create: if isSignedIn()
+        && request.auth.uid != userId
+        && canNotifyTarget(userId)
+        && request.resource.data.senderUserId == request.auth.uid
+        && request.resource.data.targetUserId == userId
+        && request.resource.data.seen == false
+        && request.resource.data.title is string
+        && request.resource.data.title.size() > 0
+        && request.resource.data.title.size() <= 200
+        && request.resource.data.body is string
+        && request.resource.data.body.size() <= 2000
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.data is map
+        && request.resource.data.data.size() <= 12;
+
+      allow update: if isOwner(userId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['seen', 'seenAt']);
+
+      allow delete: if isOwner(userId);
+    }
+
+    match /chat_threads/{threadId} {
+      allow read: if isChatParticipant(threadId);
+
+      allow create: if isSignedIn()
+        && request.auth.uid in request.resource.data.participants
+        && request.resource.data.participants.size() == 2
+        && !exists(/databases/$(database)/documents/blocks/$(request.resource.data.participants[0] == request.auth.uid ? request.resource.data.participants[1] : request.resource.data.participants[0])/blocked/$(request.auth.uid));
+
+      allow update: if isChatParticipant(threadId)
+        && request.resource.data.participants == resource.data.participants;
+
+      allow delete: if false;
+
+      match /messages/{messageId} {
+        function validMessageCreate() {
+          let data = request.resource.data;
+          let imageOk = !('type' in data) || data.type != 'image' || (
+            data.imageUrl is string
+            && data.imageUrl.size() < 500
+            && data.imageUrl.matches('^https://res\\.cloudinary\\.com/.*')
+          );
+          return data.senderId == request.auth.uid
+            && data.text is string
+            && data.text.size() <= 2000
+            && data.isRead == false
+            && (!('type' in data) || data.type == 'text' || data.type == 'image')
+            && imageOk;
+        }
+
+        allow read: if isChatParticipant(threadId);
+        allow create: if isChatParticipant(threadId)
+          && validMessageCreate()
+          && !exists(/databases/$(database)/documents/blocks/$(get(/databases/$(database)/documents/chat_threads/$(threadId)).data.participants[0] == request.auth.uid ? get(/databases/$(database)/documents/chat_threads/$(threadId)).data.participants[1] : get(/databases/$(database)/documents/chat_threads/$(threadId)).data.participants[0])/blocked/$(request.auth.uid));
+        allow update: if isChatParticipant(threadId);
+        allow delete: if false;
+      }
+    }
+
+    match /blocks/{userId}/blocked/{peerId} {
+      allow read: if isOwner(userId);
+      allow create, delete: if isOwner(userId);
+      allow update: if false;
+    }
+
+    match /safe_walks/{walkId} {
+      allow read: if isSignedIn() && request.auth.uid == resource.data.userId;
+      allow create: if isSignedIn() && request.auth.uid == request.resource.data.userId;
+      allow update, delete: if isSignedIn() && request.auth.uid == resource.data.userId;
+    }
+
+    match /app_config/{docId} {
+      allow read: if isSignedIn();
+      allow write: if false;
+    }
+
+    match /risk_cells/{cellId} {
+      allow read: if isSignedIn();
+      allow write: if false;
+    }
+
+    match /flood_cells/{cellId} {
+      allow read: if isSignedIn();
+      allow write: if false;
+    }
+
+    match /ai_usage/{dayId} {
+      allow read: if isSignedIn();
+      allow create, update: if isSignedIn()
+        && request.resource.data.keys().hasOnly(['count', 'updatedAt'])
+        && request.resource.data.count is int
+        && request.resource.data.count >= 0
+        && request.resource.data.count <= 100000;
+      allow delete: if false;
+    }
+
+    match /hazard_state/{docId} {
+      allow read, write: if false;
+    }
+
+    match /circle_links/{id} {
+      allow read: if isSignedIn() &&
+        (resource.data.ownerUid == request.auth.uid || resource.data.memberUid == request.auth.uid);
+      allow create: if isSignedIn()
+        && request.resource.data.memberUid == request.auth.uid
+        && request.resource.data.keys().hasOnly(['ownerUid', 'memberUid', 'nonce', 'createdAt'])
+        && id == request.resource.data.ownerUid + '_' + request.auth.uid
+        && exists(/databases/$(database)/documents/users/$(request.resource.data.ownerUid)/invites/$(request.resource.data.nonce))
+        && get(/databases/$(database)/documents/users/$(request.resource.data.ownerUid)/invites/$(request.resource.data.nonce)).data.expiresAt > request.time;
+      allow delete: if isSignedIn() &&
+        (resource.data.ownerUid == request.auth.uid || resource.data.memberUid == request.auth.uid);
+      allow update: if false;
+    }
+
+    match /live_shares/{id} {
+      allow read: if isSignedIn() && resource.data.expiresAt > request.time &&
+        (resource.data.ownerUid == request.auth.uid || request.auth.uid in resource.data.members);
+      allow create: if isSignedIn() && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.members is list && request.resource.data.members.size() <= 10;
+      allow update: if isSignedIn() && resource.data.ownerUid == request.auth.uid
+        && request.resource.data.ownerUid == resource.data.ownerUid
+        && request.resource.data.members == resource.data.members;
+      allow delete: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+    }
+
+    match /checkins/{id} {
+      allow create: if isSignedIn() && request.resource.data.ownerUid == request.auth.uid;
+      allow read, update, delete: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+    }
+
+    match /alert_reports/{id} {
+      allow create: if isSignedIn()
+        && request.resource.data.reporterUid == request.auth.uid
+        && request.resource.data.alertId is string
+        && id == request.resource.data.alertId + '_' + request.auth.uid;
+      allow read: if isSignedIn() && resource.data.reporterUid == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    match /trust_profiles/{userId} {
+      allow read: if isOwner(userId);
+      allow write: if false;
+    }
+
+    match /ai_audit/{auditId} {
+      allow read, write: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

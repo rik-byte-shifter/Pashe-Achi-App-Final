@@ -1,0 +1,16 @@
+{
+  "labels": [
+    "Walking",
+    "Running",
+    "Stairs",
+    "Hard Fall",
+    "High-G Vehicle Impact",
+    "User Pursued/Running"
+  ],
+  "sources": [
+    "UCI HAPT",
+    "SisFall",
+    "AAL waist phone",
+    "synthetic crash"
+  ]
+}

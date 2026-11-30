@@ -1,0 +1,5 @@
+{
+  "note": "Canonical verified notes live in lib/services/ai/assistant_local.dart. Numbers allowed: 999, 102, 109, 1098 only when cited.",
+  "lastVerified": "2026-11-10",
+  "allowedNumbers": ["999", "102", "109", "1098"]
+}
