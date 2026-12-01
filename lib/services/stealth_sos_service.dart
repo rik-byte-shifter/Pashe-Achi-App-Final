@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shake/shake.dart';
@@ -13,6 +14,7 @@ import 'ai/gesture_sos_service.dart';
 import 'notification_service.dart';
 import 'sos_service.dart';
 import 'stealth_cancel.dart';
+import 'women/scream_detector.dart';
 import 'package:pashe_achi_app_project/l10n/l10n.dart';
 
 class StealthSosService {
@@ -23,17 +25,40 @@ class StealthSosService {
 
   GestureSosService? _gesture;
   ShakeDetector? _shakeDetector;
+  ScreamDetector? _screamDetector;
+  final _screamLevelController = StreamController<({double level, double confidence})>.broadcast();
   bool _gestureActive = false;
+  bool _screamActive = false;
   bool _enabled = false;
   bool _isSending = false;
   bool _cancelled = false;
+  bool _sendNow = false;
   DateTime? _lastTriggeredAt;
   DateTime? _fallCooldownUntil;
+  DateTime? _screamCooldownUntil;
   DateTime? _patternWindowStart;
   int _shakeCountInWindow = 0;
   // ignore: unused_field - tracks fall prompt state for Are-you-OK flow
   FallPhase _fallPhase = FallPhase.idle;
   bool _dialogOpen = false;
+
+  bool get isScreamActive => _screamActive;
+  String get screamBackend => _screamDetector?.backend ?? 'tflite';
+  Stream<({double level, double confidence})> get screamLevels => _screamLevelController.stream;
+
+  Future<bool> setScreamEnabled(bool enabled) async {
+    await AiConsent.instance.set('voiceTrigger', enabled);
+    if (!enabled) {
+      await _stopScream();
+      return true;
+    }
+    if (kIsWeb) return false;
+    NotificationService.onStealthCancelSos = cancelPending;
+    await StealthCancel.clear();
+    _cancelled = false;
+    await _ensureScream();
+    return _screamActive;
+  }
 
   static const _cooldown = Duration(seconds: 4);
   static const _fallCooldown = Duration(seconds: 4);
@@ -53,8 +78,9 @@ class StealthSosService {
       final shouldEnableShake = prefs.getBool('stealthShakeSosEnabled') ?? true;
       final shouldEnableGesture =
           AiConsent.instance.smartStealth || AiConsent.instance.fallDetect;
+      final shouldEnableScream = !kIsWeb && AiConsent.instance.voiceTrigger;
 
-      if (shouldEnableShake || shouldEnableGesture) {
+      if (shouldEnableShake || shouldEnableGesture || shouldEnableScream) {
         NotificationService.onStealthCancelSos = cancelPending;
         await StealthCancel.clear();
         _cancelled = false;
@@ -66,6 +92,12 @@ class StealthSosService {
         _gesture?.stop();
         _gesture = null;
         _gestureActive = false;
+      }
+
+      if (shouldEnableScream) {
+        await _ensureScream();
+      } else {
+        await _stopScream();
       }
 
       if (shouldEnableShake) {
@@ -80,10 +112,10 @@ class StealthSosService {
         _shakeDetector = null;
       }
 
-      if (!shouldEnableShake && !shouldEnableGesture) {
+      if (!shouldEnableShake && !shouldEnableGesture && !shouldEnableScream) {
         stopListening();
       } else {
-        appLog('Stealth/ML listening (shake=$_enabled, gesture=$_gestureActive)');
+        appLog('Stealth/ML listening (shake=$_enabled, gesture=$_gestureActive, scream=$_screamActive)');
       }
     } catch (error, stack) {
       appLog('Stealth prefs refresh failed', error, stack);
@@ -95,6 +127,8 @@ class StealthSosService {
     _gesture?.stop();
     _gesture = null;
     _gestureActive = false;
+    // ignore: discarded_futures
+    _stopScream();
     _shakeDetector?.stopListening();
     _shakeDetector = null;
     _cancelled = true;
@@ -103,6 +137,65 @@ class StealthSosService {
     }
     // ignore: discarded_futures
     NotificationService.cancelStealthConfirm();
+  }
+
+  Future<void> _ensureScream() async {
+    if (kIsWeb || !AiConsent.instance.voiceTrigger) {
+      await _stopScream();
+      return;
+    }
+    if (_screamActive && _screamDetector != null) return;
+    await _stopScream();
+    final detector = ScreamDetector(
+      onDetected: () {
+        // ignore: discarded_futures
+        _beginScreamPrompt();
+      },
+      onLevel: (level, confidence) {
+        if (!_screamLevelController.isClosed) {
+          _screamLevelController.add((level: level, confidence: confidence));
+        }
+      },
+    );
+    final started = await detector.start();
+    if (started) {
+      _screamDetector = detector;
+      _screamActive = true;
+      appLog('Always-on scream detection started (${detector.backend})');
+    } else {
+      await detector.stop();
+      _screamDetector = null;
+      _screamActive = false;
+      appLog('Scream detection failed to start (microphone permission needed)');
+    }
+  }
+
+  Future<void> _stopScream() async {
+    _screamActive = false;
+    final detector = _screamDetector;
+    _screamDetector = null;
+    if (detector != null) {
+      await detector.stop();
+    }
+    if (!_screamLevelController.isClosed) {
+      _screamLevelController.add((level: 0, confidence: 0));
+    }
+  }
+
+  Future<void> _beginScreamPrompt() async {
+    if (!_screamActive || _isSending) return;
+    final now = DateTime.now();
+    if (_screamCooldownUntil != null && now.isBefore(_screamCooldownUntil!)) return;
+    if (_lastTriggeredAt != null && now.difference(_lastTriggeredAt!) < _cooldown) return;
+    appLog('Starting global scream confirm prompt (300s / 5 min)');
+    await _beginConfirm(
+      source: 'scream',
+      secondsOverride: 300,
+      title: L10n.t('Are you OK?'),
+      body: L10n.t(
+        'Loud emergency voice/scream detected. Tap "I am OK" within 5 minutes, otherwise SOS will be sent to your emergency contacts.',
+      ),
+    );
   }
 
   Future<void> _ensureGesture() async {
@@ -204,10 +297,15 @@ class StealthSosService {
     String? title,
     String? body,
   }) async {
-    final activeForSource = source == 'fall' ? _gestureActive : _enabled;
+    final activeForSource = source == 'fall'
+        ? _gestureActive
+        : source == 'scream'
+            ? _screamActive
+            : _enabled;
     if (!activeForSource || _isSending) return;
     final now = DateTime.now();
     if (source != 'fall' &&
+        source != 'scream' &&
         _lastTriggeredAt != null &&
         now.difference(_lastTriggeredAt!) < _cooldown) {
       return;
@@ -215,6 +313,7 @@ class StealthSosService {
     _lastTriggeredAt = now;
     _isSending = true;
     _cancelled = false;
+    _sendNow = false;
     await StealthCancel.clear();
     // Mute model only while the prompt is alive — not before UI is shown.
     if (source == 'fall') {
@@ -252,6 +351,7 @@ class StealthSosService {
         }
 
         for (var i = 0; i < seconds; i++) {
+          if (_sendNow) break;
           if (await _shouldAbort(source: source)) {
             await _finishCancel();
             return;
@@ -261,7 +361,7 @@ class StealthSosService {
           }
           await Future<void>.delayed(const Duration(seconds: 1));
         }
-        if (await _shouldAbort(source: source)) {
+        if (!_sendNow && await _shouldAbort(source: source)) {
           await _finishCancel();
           return;
         }
@@ -299,12 +399,19 @@ class StealthSosService {
           _fallCooldownUntil = DateTime.now().add(const Duration(seconds: 8));
           _gesture?.suppressFor(const Duration(seconds: 8));
         }
+      } else if (source == 'scream') {
+        _screamCooldownUntil = DateTime.now().add(_fallCooldown);
+        _screamDetector?.resetTrigger();
       }
     }
   }
 
   Future<bool> _shouldAbort({String source = 'shake'}) async {
-    final activeForSource = source == 'fall' ? _gestureActive : _enabled;
+    final activeForSource = source == 'fall'
+        ? _gestureActive
+        : source == 'scream'
+            ? _screamActive
+            : _enabled;
     if (_cancelled || !activeForSource) return true;
     if (await StealthCancel.isRequested()) {
       _cancelled = true;
@@ -381,6 +488,14 @@ class StealthSosService {
                     L10n.t('I am OK'),
                     style: const TextStyle(color: Colors.greenAccent, fontWeight: FontWeight.bold),
                   ),
+                ),
+                FilledButton(
+                  onPressed: () {
+                    countdownTimer?.cancel();
+                    _sendNow = true;
+                    Navigator.of(context, rootNavigator: true).pop();
+                  },
+                  child: Text(L10n.t('Send SOS now')),
                 ),
               ],
             );
