@@ -124,11 +124,12 @@ class ChatService {
     return threads;
   }
 
+  static final Map<String, void Function()> _activeThreadRefreshers = {};
+
   ChatThread _threadFromJson(Map<String, dynamic> json, String myUid) {
     final id = (json['id'] ?? '').toString();
-    final participants = (json['participants'] as List?)
-            ?.map((e) => e.toString())
-            .toList() ??
+    final rawMembers = (json['participants'] as List?) ?? (json['member_ids'] as List?);
+    final participants = rawMembers?.map((e) => e.toString()).toList() ??
         <String>[
           myUid,
           if (json['peer_id'] != null) json['peer_id'].toString(),
@@ -175,33 +176,58 @@ class ChatService {
     final createdAt = createdRaw != null
         ? Timestamp.fromDate(DateTime.tryParse(createdRaw.toString()) ?? DateTime.now())
         : Timestamp.now();
+    final msgType = (json['type'] ?? json['message_type'] ?? 'text').toString();
+    final rawText = (json['text'] ?? json['ciphertext'] ?? '').toString();
+    final rawImg = (json['image_url'] ?? json['imageUrl']) as String?;
     return ChatMessage(
       id: (json['id'] ?? '').toString(),
       senderId: (json['sender_id'] ?? json['senderId'] ?? '').toString(),
-      text: (json['text'] ?? json['ciphertext'] ?? '').toString(),
-      type: (json['type'] as String?) ?? 'text',
-      imageUrl: (json['image_url'] ?? json['imageUrl']) as String?,
+      text: msgType == 'image' ? '' : rawText,
+      type: msgType,
+      imageUrl: msgType == 'image' ? (rawImg ?? rawText) : rawImg,
       createdAt: createdAt,
       isRead: (json['is_read'] as bool?) ?? (json['isRead'] as bool?) ?? false,
     );
   }
 
-  Stream<List<ChatThread>> getMyThreads() async* {
+  Stream<List<ChatThread>> getMyThreads() {
     final uid = currentUserId;
-    if (uid == null) {
-      yield const <ChatThread>[];
-      return;
+    if (uid == null) return Stream.value(const <ChatThread>[]);
+    late final StreamController<List<ChatThread>> controller;
+    StreamSubscription? wsSub;
+    Timer? pollTimer;
+
+    Future<void> refresh() async {
+      try {
+        final raw = await BackendLocator.instance.chatRepository.listConversations();
+        final threads = raw.map((e) => _threadFromJson(e, uid)).toList();
+        if (!controller.isClosed) controller.add(_withSampleThreads(uid, threads));
+      } catch (_) {
+        if (!controller.isClosed) controller.add(_withSampleThreads(uid, const []));
+      }
     }
-    if (SyntheticDataService.allowSamples) {
-      yield _withSampleThreads(uid, const []);
-    }
-    try {
-      final raw = await BackendLocator.instance.chatRepository.listConversations();
-      final threads = raw.map((e) => _threadFromJson(e, uid)).toList();
-      yield _withSampleThreads(uid, threads);
-    } catch (_) {
-      yield _withSampleThreads(uid, const []);
-    }
+
+    controller = StreamController<List<ChatThread>>.broadcast(
+      onListen: () {
+        if (SyntheticDataService.allowSamples) {
+          controller.add(_withSampleThreads(uid, const []));
+        }
+        refresh();
+        wsSub = BackendLocator.instance.wsClient.events.listen((event) {
+          if (event.eventType == 'chat.message.created' ||
+              event.eventType == 'connection_accepted' ||
+              event.eventType == 'circle_added') {
+            refresh();
+          }
+        });
+        pollTimer = Timer.periodic(const Duration(seconds: 10), (_) => refresh());
+      },
+      onCancel: () async {
+        await wsSub?.cancel();
+        pollTimer?.cancel();
+      },
+    );
+    return controller.stream;
   }
 
   Stream<List<ChatMessage>> getThreadMessages(String threadId, {String? peerId}) {
@@ -215,6 +241,7 @@ class ChatService {
     }
     late final StreamController<List<ChatMessage>> controller;
     StreamSubscription? wsSub;
+    Timer? pollTimer;
     Future<void> refresh() async {
       try {
         final raw = await BackendLocator.instance.chatRepository.fetchMessages(threadId, limit: 200);
@@ -228,18 +255,26 @@ class ChatService {
 
     controller = StreamController<List<ChatMessage>>.broadcast(
       onListen: () {
+        _activeThreadRefreshers[threadId] = refresh;
+        BackendLocator.instance.wsClient.subscribe('chat:$threadId');
         refresh();
         wsSub = BackendLocator.instance.wsClient.events.listen((event) {
           final convId = event.resourceId.isNotEmpty
               ? event.resourceId
               : (event.data['conversation_id']?.toString() ?? event.data['thread_id']?.toString());
-          if (convId == threadId) {
+          if (convId == threadId || event.eventType == 'chat.message.created') {
             refresh();
           }
         });
+        pollTimer = Timer.periodic(const Duration(seconds: 4), (_) => refresh());
       },
       onCancel: () async {
+        if (_activeThreadRefreshers[threadId] == refresh) {
+          _activeThreadRefreshers.remove(threadId);
+        }
+        BackendLocator.instance.wsClient.unsubscribe('chat:$threadId');
         await wsSub?.cancel();
+        pollTimer?.cancel();
       },
     );
     return controller.stream;
@@ -316,6 +351,7 @@ class ChatService {
     }
 
     await BackendLocator.instance.chatRepository.sendMessage(threadId, text: trimmed);
+    _activeThreadRefreshers[threadId]?.call();
 
     if (!FeatureFlags.instance.serverPushFanout) {
       await NotificationService.sendNotificationToUser(
@@ -345,6 +381,7 @@ class ChatService {
         'ciphertext': imageUrl,
       },
     );
+    _activeThreadRefreshers[threadId]?.call();
   }
 
   Future<void> markThreadAsRead(String threadId) async {

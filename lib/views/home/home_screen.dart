@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:lottie/lottie.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/app_colors.dart';
 import '../../core/di/backend_locator.dart';
 import '../../widgets/custom_bottom_nav_bar.dart';
@@ -584,14 +585,16 @@ class _ActiveCircleSosBanner extends StatefulWidget {
 }
 
 class _ActiveCircleSosBannerState extends State<_ActiveCircleSosBanner> {
+  static const _dismissedPrefsKey = 'dismissed_circle_sos_ids';
   List<Map<String, dynamic>> _active = const [];
+  Set<String> _dismissedIds = {};
   StreamSubscription? _wsSub;
   Timer? _timer;
 
   @override
   void initState() {
     super.initState();
-    _load();
+    _initAndLoad();
     _wsSub = BackendLocator.instance.wsClient.events.listen((event) {
       if (event.eventType == 'sos_alert' ||
           event.eventType == 'sos.created' ||
@@ -605,6 +608,39 @@ class _ActiveCircleSosBannerState extends State<_ActiveCircleSosBanner> {
     _timer = Timer.periodic(const Duration(seconds: 8), (_) => _load());
   }
 
+  Future<void> _initAndLoad() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      _dismissedIds = (prefs.getStringList(_dismissedPrefsKey) ?? const []).toSet();
+    } catch (_) {}
+    await _load();
+  }
+
+  Future<void> _dismiss(String sosId) async {
+    setState(() {
+      _dismissedIds.add(sosId);
+      _active = _active.where((s) => s['id']?.toString() != sosId).toList();
+    });
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(_dismissedPrefsKey, _dismissedIds.take(100).toList());
+    } catch (_) {}
+  }
+
+  bool _isHandledByMe(Map<String, dynamic> sos, String myUserId) {
+    final id = sos['id']?.toString() ?? '';
+    if (_dismissedIds.contains(id)) return true;
+    final acks = sos['acknowledgements'];
+    if (acks is List) {
+      for (final a in acks) {
+        if (a is Map && a['user_id']?.toString() == myUserId) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
   @override
   void dispose() {
     _wsSub?.cancel();
@@ -613,13 +649,19 @@ class _ActiveCircleSosBannerState extends State<_ActiveCircleSosBanner> {
   }
 
   Future<void> _load() async {
-    if (BackendLocator.instance.authRepository.currentUser == null) return;
+    final user = BackendLocator.instance.authRepository.currentUser;
+    if (user == null) return;
     try {
       final raw = await BackendLocator.instance.apiClient
           .get<List<dynamic>>('/sos/circle/feed', queryParameters: {'active_only': true});
       if (!mounted) return;
+      final unhandled = raw
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .where((sos) => !_isHandledByMe(sos, user.id))
+          .toList();
       setState(() {
-        _active = raw.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+        _active = unhandled;
       });
     } catch (_) {}
   }
@@ -648,7 +690,17 @@ class _ActiveCircleSosBannerState extends State<_ActiveCircleSosBanner> {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
-                trailing: const Icon(Icons.arrow_forward_ios, color: Colors.white, size: 16),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      tooltip: 'Dismiss from Home',
+                      icon: const Icon(Icons.close, color: Colors.white70, size: 18),
+                      onPressed: () => _dismiss(sos['id'].toString()),
+                    ),
+                    const Icon(Icons.arrow_forward_ios, color: Colors.white, size: 16),
+                  ],
+                ),
                 onTap: () {
                   Navigator.push(
                     context,

@@ -49,4 +49,16 @@ void main() {
     );
     expect(r['verdict'], 'scam');
   });
+
+  test('official Banglalink balance & MyBL offer SMS are likely_ok', () {
+    final r1 = checkScamLocal(
+      'বাংলালিংক ও স্টারলিংকের সাথে কানেক্টেড থাকুন সবসময়, সবখানে। আপনার বর্তমান ব্যালেন্স ১০ টাকার কম। অনুগ্রহ করে রিচার্জ করুন। ইমারজেন্সি ব্যালেন্স ও দারুন সব অফার পেতে ডায়াল করুন *৫# অথবা ভিজিট MyBL অ্যাপ: https://mybl.digital/',
+    );
+    expect(r1['verdict'], 'likely_ok');
+
+    final r2 = checkScamLocal(
+      '🔥 ৳২০০: ১০ জিবি+১৫০ মিনিট-৩০ দিন\n🔥 ৳২০০: ১৫ জিবি-৩০ দিন\n\nশুধুমাত্র MyBL App (আমার অফার)-এ! 👆\nhttps://banglalink.net/cms/connect/plans/AMAR_OFFER',
+    );
+    expect(r2['verdict'], 'likely_ok');
+  });
 }

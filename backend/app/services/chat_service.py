@@ -60,6 +60,40 @@ class ChatService:
                 return False
         return True
 
+    async def _build_conversation_response(
+        self,
+        conv: Conversation,
+        members: list[uuid.UUID],
+    ) -> ConversationResponse:
+        users = (
+            await self.db.scalars(select(User).where(User.id.in_(members)))
+        ).all() if members else []
+        participant_names = {str(u.id): u.display_name for u in users}
+        participant_photos = {
+            str(u.id): u.profile_image for u in users if u.profile_image
+        }
+        last_msg = await self.db.scalar(
+            select(Message)
+            .where(Message.conversation_id == conv.id, Message.deleted_at.is_(None))
+            .order_by(Message.created_at.desc())
+            .limit(1)
+        )
+        last_preview = None
+        if last_msg is not None:
+            last_preview = "📷 Photo" if last_msg.message_type == "image" else last_msg.ciphertext
+        return ConversationResponse(
+            id=conv.id,
+            conversation_type=conv.conversation_type,
+            member_ids=members,
+            participants=members,
+            participant_names=participant_names,
+            participant_photos=participant_photos,
+            last_message=last_preview,
+            last_message_sender_id=last_msg.sender_id if last_msg else None,
+            last_message_at=last_msg.created_at if last_msg else conv.created_at,
+            created_at=conv.created_at,
+        )
+
     async def create_or_get_direct(
         self,
         *,
@@ -94,12 +128,7 @@ class ChatService:
             )
             if set(members) == {user_id, peer_user_id}:
                 conv = await self.db.get(Conversation, conv_id)
-                return ConversationResponse(
-                    id=conv.id,
-                    conversation_type=conv.conversation_type,
-                    member_ids=members,
-                    created_at=conv.created_at,
-                )
+                return await self._build_conversation_response(conv, members)
 
         conv = Conversation(conversation_type="direct")
         self.db.add(conv)
@@ -110,12 +139,7 @@ class ChatService:
         ])
         await self.db.commit()
         await self.db.refresh(conv)
-        return ConversationResponse(
-            id=conv.id,
-            conversation_type=conv.conversation_type,
-            member_ids=[user_id, peer_user_id],
-            created_at=conv.created_at,
-        )
+        return await self._build_conversation_response(conv, [user_id, peer_user_id])
 
     async def list_conversations(self, user_id: uuid.UUID) -> list[ConversationResponse]:
         conv_ids = (
@@ -139,14 +163,8 @@ class ChatService:
                     )
                 ).all()
             )
-            out.append(
-                ConversationResponse(
-                    id=conv.id,
-                    conversation_type=conv.conversation_type,
-                    member_ids=members,
-                    created_at=conv.created_at,
-                )
-            )
+            out.append(await self._build_conversation_response(conv, members))
+        out.sort(key=lambda c: c.last_message_at or c.created_at, reverse=True)
         return out
 
     async def list_messages(
@@ -206,12 +224,27 @@ class ChatService:
             ciphertext=msg.ciphertext,
             created_at=msg.created_at,
         )
+        payload_dict = resp.model_dump(mode="json")
         await ws_manager.broadcast(
             channel=f"chat:{conversation_id}",
             event_type="chat.message.created",
             resource_id=str(conversation_id),
-            data=resp.model_dump(mode="json"),
+            data=payload_dict,
         )
+        member_ids = (
+            await self.db.scalars(
+                select(ConversationMember.user_id).where(
+                    ConversationMember.conversation_id == conversation_id
+                )
+            )
+        ).all()
+        for member_id in member_ids:
+            await ws_manager.broadcast(
+                channel=f"user:{member_id}",
+                event_type="chat.message.created",
+                resource_id=str(conversation_id),
+                data=payload_dict,
+            )
         return resp
 
     async def add_attachment(

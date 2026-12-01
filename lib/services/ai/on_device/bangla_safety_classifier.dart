@@ -259,9 +259,59 @@ Map<String, dynamic> _builtinScamHeuristic(String message) {
           has('payment of'));
 
   final officialAppLink = RegExp(
-    r'https?://(bka\.sh|bkash\.com|nagad\.com\.bd|rocket\.co\.bd)\b',
+    r'https?://([a-z0-9-]+\.)*(bka\.sh|bkash\.com|nagad\.com\.bd|rocket\.co\.bd|upaybd\.com|mybl\.digital|banglalink\.net|grameenphone\.com|mygp\.li|robi\.com\.bd|airtel\.com\.bd|teletalk\.com\.bd|shohoj\.com|pathao\.com)\b',
     caseSensitive: false,
   ).hasMatch(folded);
+
+  final pressureMoney = has('send money') ||
+      has('return money') ||
+      has('টাকা পাঠান') ||
+      has('টাকা ফেরত') ||
+      has('ভুল করে') ||
+      has('by mistake');
+
+  final urgentThreat = has('account will close') ||
+      has('account blocked') ||
+      has('সাসপেন্ড') ||
+      has('বন্ধ হয়ে যাবে') ||
+      has('verify now') ||
+      has('click here') ||
+      has('লিংকে ক্লিক');
+
+  final baitWords = has('lottery') ||
+      has('prize') ||
+      has('won') ||
+      has('লটারি') ||
+      has('পুরস্কার') ||
+      has('জিতেছেন') ||
+      has('visa') ||
+      has('ভিসা') ||
+      has('job offer') ||
+      has('চাকরি');
+
+  final looksLikeTelecomNotice = (has('banglalink') ||
+          has('বাংলালিংক') ||
+          has('mybl') ||
+          has('grameenphone') ||
+          has('গ্রামীণফোন') ||
+          has('mygp') ||
+          has('robi') ||
+          has('রবি') ||
+          has('airtel') ||
+          has('এয়ারটেল') ||
+          has('teletalk') ||
+          has('টেলিটক')) &&
+      (has('রিচার্জ') ||
+          has('ব্যালেন্স') ||
+          has('অফার') ||
+          has('জিবি') ||
+          has('মিনিট') ||
+          has('gb') ||
+          has('min') ||
+          has('recharge') ||
+          has('balance') ||
+          has('offer') ||
+          RegExp(r'\*[\d\u09E6-\u09EF]+#').hasMatch(folded));
 
   // Official OTP SMS that warns not to share — not a scam.
   if (looksLikeOfficialOtp) {
@@ -297,6 +347,23 @@ Map<String, dynamic> _builtinScamHeuristic(String message) {
     };
   }
 
+  // Official telecom balance / data pack / promo SMS without scam triggers.
+  if (looksLikeTelecomNotice && !asksSecret && !pressureMoney && !urgentThreat && !baitWords) {
+    return {
+      'verdict': 'likely_ok',
+      'reasons': [
+        language == 'bn'
+            ? 'মনে হচ্ছে অফিসিয়াল টেলিকম অফার বা ব্যালেন্স বার্তা'
+            : 'Looks like an official telecom balance or offer SMS',
+      ],
+      'advice': language == 'bn'
+          ? 'এটি সাধারণ মোবাইল অপারেটর বার্তা মনে হচ্ছে। তবু কখনো পিন বা ওটিপি শেয়ার করবেন না।'
+          : 'This looks like a normal mobile operator SMS. Still never share a PIN or OTP.',
+      'language': language,
+      'source': 'local',
+    };
+  }
+
   final reasons = <String>[];
   var score = 0;
 
@@ -321,37 +388,17 @@ Map<String, dynamic> _builtinScamHeuristic(String message) {
     reasons.add(language == 'bn' ? 'মোবাইল ব্যাংকিং উল্লেখ' : 'Mentions mobile money');
   }
 
-  if (has('send money') ||
-      has('return money') ||
-      has('টাকা পাঠান') ||
-      has('টাকা ফেরত') ||
-      has('ভুল করে') ||
-      has('by mistake')) {
+  if (pressureMoney) {
     score += 3;
     reasons.add(language == 'bn' ? 'টাকা পাঠানো/ফেরতের চাপ' : 'Pressure to send or return money');
   }
 
-  if (has('account will close') ||
-      has('account blocked') ||
-      has('সাসপেন্ড') ||
-      has('বন্ধ হয়ে যাবে') ||
-      has('verify now') ||
-      has('click here') ||
-      has('লিংকে ক্লিক')) {
+  if (urgentThreat) {
     score += 3;
     reasons.add(language == 'bn' ? 'জরুরি/ভয় দেখানো ভাষা বা লিংক' : 'Urgent threat or click-link wording');
   }
 
-  if (has('lottery') ||
-      has('prize') ||
-      has('won') ||
-      has('লটারি') ||
-      has('পুরস্কার') ||
-      has('জিতেছেন') ||
-      has('visa') ||
-      has('ভিসা') ||
-      has('job offer') ||
-      has('চাকরি')) {
+  if (baitWords) {
     score += 2;
     reasons.add(language == 'bn' ? 'পুরস্কার/ভিসা/চাকরির প্রলোভন' : 'Prize, visa, or job bait');
   }

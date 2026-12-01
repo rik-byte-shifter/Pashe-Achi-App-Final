@@ -19,6 +19,23 @@ class _ChatListScreenState extends State<ChatListScreen> {
   final TextEditingController _searchController = TextEditingController();
 
   String _searchQuery = '';
+  late Stream<List<ChatContact>> _contactsStream;
+  late Stream<List<ChatThread>> _threadsStream;
+
+  @override
+  void initState() {
+    super.initState();
+    _contactsStream = _chatService.getChatContacts();
+    _threadsStream = _chatService.getMyThreads();
+  }
+
+  void _reloadStreams() {
+    if (!mounted) return;
+    setState(() {
+      _contactsStream = _chatService.getChatContacts();
+      _threadsStream = _chatService.getMyThreads();
+    });
+  }
 
   @override
   void dispose() {
@@ -40,11 +57,11 @@ class _ChatListScreenState extends State<ChatListScreen> {
         ),
         child: SafeArea(
           child: StreamBuilder<List<ChatContact>>(
-            stream: _chatService.getChatContacts(),
+            stream: _contactsStream,
             builder: (context, contactsSnapshot) {
               final contacts = contactsSnapshot.data ?? const <ChatContact>[];
               return StreamBuilder<List<ChatThread>>(
-                stream: _chatService.getMyThreads(),
+                stream: _threadsStream,
                 builder: (context, threadsSnapshot) {
                   final threads = threadsSnapshot.data ?? const <ChatThread>[];
                   return Column(
@@ -86,7 +103,7 @@ class _ChatListScreenState extends State<ChatListScreen> {
               Navigator.push(
                 context,
                 MaterialPageRoute(builder: (_) => const ConnectionsScreen()),
-              );
+              ).then((_) => _reloadStreams());
             },
             icon: const Icon(Icons.person_add_alt_1, color: Colors.white70),
             tooltip: context.tr('Connections & Find People'),
@@ -342,7 +359,7 @@ class _ChatListScreenState extends State<ChatListScreen> {
                         peerPhotoUrl: peerPhoto,
                       ),
                     ),
-                  );
+                  ).then((_) => _reloadStreams());
                 },
                 child: Container(
                   margin: const EdgeInsets.only(bottom: 10),

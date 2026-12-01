@@ -226,34 +226,66 @@ class _CircleScreenState extends State<CircleScreen> {
           padding: const EdgeInsets.all(20),
           children: [
             if (_activeSos.isNotEmpty) ...[
-              for (final sos in _activeSos)
-                Card(
-                  color: Colors.red.shade900,
-                  margin: const EdgeInsets.only(bottom: 12),
-                  child: ListTile(
-                    leading: const Icon(Icons.sos, color: Colors.white, size: 32),
-                    title: Text(
-                      '🚨 ${sos['sender_name'] ?? 'Circle Member'} needs help!',
-                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
-                    ),
-                    subtitle: Text(
-                      sos['description']?.toString() ?? 'Tap to view live location and respond.',
-                      style: const TextStyle(color: Colors.white70),
-                    ),
-                    trailing: const Icon(Icons.arrow_forward_ios, color: Colors.white, size: 16),
-                    onTap: () {
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => CircleSosDetailScreen(
-                            sosId: sos['id'].toString(),
-                            initialData: sos,
-                          ),
-                        ),
-                      ).then((_) => _refresh());
-                    },
+              Card(
+                color: Colors.red.shade900.withValues(alpha: 0.9),
+                margin: const EdgeInsets.only(bottom: 14),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                clipBehavior: Clip.antiAlias,
+                child: ExpansionTile(
+                  initiallyExpanded: true,
+                  iconColor: Colors.white,
+                  collapsedIconColor: Colors.white,
+                  leading: const Icon(Icons.sos, color: Colors.white, size: 28),
+                  title: Text(
+                    'Active SOS Alerts (${_activeSos.length})',
+                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
                   ),
+                  subtitle: Text(
+                    context.tr('Tap to expand or collapse circle emergencies'),
+                    style: const TextStyle(color: Colors.white70, fontSize: 12),
+                  ),
+                  children: [
+                    for (final sos in _activeSos)
+                      Builder(
+                        builder: (context) {
+                          final myId = BackendLocator.instance.authRepository.currentUser?.id;
+                          final acks = (sos['acknowledgements'] as List?) ?? const [];
+                          final iAcked = myId != null &&
+                              acks.any((a) => a is Map && a['user_id']?.toString() == myId);
+                          return ListTile(
+                            tileColor: Colors.black.withValues(alpha: 0.2),
+                            leading: Icon(
+                              iAcked ? Icons.check_circle : Icons.warning_amber_rounded,
+                              color: iAcked ? Colors.greenAccent : Colors.amberAccent,
+                            ),
+                            title: Text(
+                              '🚨 ${sos['sender_name'] ?? 'Circle Member'} needs help!',
+                              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
+                            ),
+                            subtitle: Text(
+                              iAcked
+                                  ? 'Responded · ${sos['description'] ?? 'Tap to view live location'}'
+                                  : (sos['description']?.toString() ?? 'Tap to view live location and respond.'),
+                              style: const TextStyle(color: Colors.white70, fontSize: 12),
+                            ),
+                            trailing: const Icon(Icons.arrow_forward_ios, color: Colors.white, size: 15),
+                            onTap: () {
+                              Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (_) => CircleSosDetailScreen(
+                                    sosId: sos['id'].toString(),
+                                    initialData: sos,
+                                  ),
+                                ),
+                              ).then((_) => _refresh());
+                            },
+                          );
+                        },
+                      ),
+                  ],
                 ),
+              ),
             ],
             Text(
               context.tr('Whenever you push SOS, everyone in your Close Circle is notified immediately with your live location.'),

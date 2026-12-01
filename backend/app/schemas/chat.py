@@ -13,6 +13,12 @@ class ConversationResponse(BaseModel):
     id: uuid.UUID
     conversation_type: str
     member_ids: list[uuid.UUID]
+    participants: list[uuid.UUID] = Field(default_factory=list)
+    participant_names: dict[str, str] = Field(default_factory=dict)
+    participant_photos: dict[str, str] = Field(default_factory=dict)
+    last_message: Optional[str] = None
+    last_message_sender_id: Optional[uuid.UUID] = None
+    last_message_at: Optional[datetime] = None
     created_at: datetime
 
 
