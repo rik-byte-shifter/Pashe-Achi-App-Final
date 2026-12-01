@@ -2,7 +2,8 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
-import 'package:tflite_flutter/tflite_flutter.dart';
+import 'package:tflite_flutter/tflite_flutter.dart'
+    if (dart.library.js_interop) 'tflite_web_stub.dart';
 
 import '../../../core/logger.dart';
 import 'tflite_isolate_runner.dart';

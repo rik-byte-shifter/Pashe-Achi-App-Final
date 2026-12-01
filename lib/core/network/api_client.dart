@@ -11,14 +11,14 @@ class ApiClient {
   ApiClient({
     required TokenStorage tokenStorage,
     required ConnectivityService connectivity,
-    String baseUrl = ApiConfig.baseUrl,
+    String? baseUrl,
     Dio? dio,
     SessionExpiredCallback? onSessionExpired,
   })  : _connectivity = connectivity,
         _dio = dio ??
             Dio(
               BaseOptions(
-                baseUrl: baseUrl,
+                baseUrl: baseUrl ?? ApiConfig.baseUrl,
                 connectTimeout: ApiConfig.connectTimeout,
                 receiveTimeout: ApiConfig.receiveTimeout,
                 sendTimeout: ApiConfig.sendTimeout,
@@ -38,6 +38,8 @@ class ApiClient {
   final ConnectivityService _connectivity;
 
   Dio get raw => _dio;
+
+  set baseUrl(String value) => _dio.options.baseUrl = value;
 
   Future<void> _ensureOnline() async {
     if (!await _connectivity.isOnline) {

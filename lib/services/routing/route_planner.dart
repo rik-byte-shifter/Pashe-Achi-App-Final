@@ -29,7 +29,6 @@ class ScoredRoute {
 
 class RoutePlanner {
   final OrsService _ors = OrsService();
-  static const bool _fairDemoRequiresKey = bool.fromEnvironment('FAIR_DEMO', defaultValue: false);
 
   List<LatLng> _fallbackPolyline(LatLng from, LatLng to) {
     final dLat = to.latitude - from.latitude;
@@ -111,10 +110,7 @@ class RoutePlanner {
     try {
       candidates.addAll(await _ors.route(from, to, profile: profile, alternatives: true));
     } catch (error, stack) {
-      appLog('ORS primary route failed', error, stack);
-      if (_fairDemoRequiresKey) {
-        rethrow;
-      }
+      appLog('Primary route failed', error, stack);
     }
     final hot = risk.values
         .where((cell) => cell.band == 'high' || cell.band == 'moderate')
@@ -152,9 +148,6 @@ class RoutePlanner {
       }
     }
     if (candidates.isEmpty) {
-      if (_fairDemoRequiresKey) {
-        throw Exception('ORS key missing or routing failed. Pass --dart-define=ORS_KEY=...');
-      }
       usedFallback = true;
       final points = _fallbackPolyline(from, to);
       final distM = haversineKm(from.latitude, from.longitude, to.latitude, to.longitude) * 1250;

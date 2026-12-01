@@ -14,13 +14,19 @@ class EmailProvider(Protocol):
 
 
 class ConsoleEmailProvider:
-    """Development email provider that logs delivery metadata without leaking raw tokens."""
+    """Fallback when SMTP is not configured.
+
+    Outside production the full message is printed to the server console so the
+    operator can read reset/verification codes during a demo.
+    """
 
     def __init__(self) -> None:
         self.sent_messages: list[tuple[str, str, str]] = []
 
     async def send_email(self, *, to_email: str, subject: str, body: str) -> None:
         self.sent_messages.append((to_email, subject, body))
+        if get_settings().app_env.lower() != "production":
+            print(f"\n[email -> {to_email}] {subject}\n{body}\n", flush=True)
         logger.info("Email queued via console provider to=%s subject=%s", to_email, subject)
 
 
@@ -30,7 +36,7 @@ class SmtpEmailProvider:
     async def send_email(self, *, to_email: str, subject: str, body: str) -> None:
         settings = get_settings()
         msg = EmailMessage()
-        msg["From"] = settings.email_from
+        msg["From"] = settings.email_from or settings.smtp_username
         msg["To"] = to_email
         msg["Subject"] = subject
         msg.set_content(body)
@@ -42,7 +48,11 @@ class SmtpEmailProvider:
                     server.login(settings.smtp_username, settings.smtp_password)
                 server.send_message(msg)
 
-        await asyncio.to_thread(_send)
+        try:
+            await asyncio.to_thread(_send)
+        except Exception:
+            logger.exception("SMTP delivery failed to=%s subject=%s", to_email, subject)
+            await _default_console_provider.send_email(to_email=to_email, subject=subject, body=body)
 
 
 _default_console_provider = ConsoleEmailProvider()

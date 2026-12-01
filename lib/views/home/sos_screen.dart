@@ -11,8 +11,10 @@ import '../../core/logger.dart';
 import '../../core/sos_countdown.dart';
 import 'package:pashe_achi_app_project/l10n/l10n.dart';
 import '../../services/sos_service.dart';
+import '../../services/women/circle_service.dart';
 import '../../services/women/siren_service.dart';
 import '../../widgets/sos_countdown_button.dart';
+import '../women/circle_screen.dart';
 import 'notify_contacts_screen.dart';
 
 class SosScreen extends StatefulWidget {
@@ -32,12 +34,38 @@ class _SosScreenState extends State<SosScreen> {
   String _status = 'idle';
   String? _statusDetail;
   String? _shareToken;
+  int _circleMemberCount = 0;
+  StreamSubscription? _wsAckSub;
+  final List<String> _liveAcks = [];
 
   @override
   void initState() {
     super.initState();
     _loadUserPreferences();
+    _loadCircleSummary();
+    _listenAcknowledgements();
     SosService.instance.flushQueue();
+  }
+
+  Future<void> _loadCircleSummary() async {
+    try {
+      final overview = await CircleService().getOverview();
+      if (!mounted) return;
+      setState(() => _circleMemberCount = overview.myMembers.length);
+    } catch (_) {}
+  }
+
+  void _listenAcknowledgements() {
+    _wsAckSub = BackendLocator.instance.wsClient.events.listen((event) {
+      if (event.eventType == 'sos.acknowledged' && mounted) {
+        final data = (event.data['data'] as Map?) ?? event.data;
+        final name = data['display_name']?.toString() ?? 'Circle member';
+        final note = data['note']?.toString() ?? 'Acknowledged';
+        setState(() {
+          _liveAcks.add('$name: $note');
+        });
+      }
+    });
   }
 
   Future<void> _loadUserPreferences() async {
@@ -56,6 +84,7 @@ class _SosScreenState extends State<SosScreen> {
   @override
   void dispose() {
     _countdownTimer?.cancel();
+    _wsAckSub?.cancel();
     _audioPlayer.dispose();
     _siren.dispose();
     super.dispose();
@@ -181,6 +210,57 @@ class _SosScreenState extends State<SosScreen> {
               ),
               textAlign: TextAlign.center,
             ),
+            const SizedBox(height: 10),
+            InkWell(
+              onTap: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => const CircleScreen()),
+                ).then((_) => _loadCircleSummary());
+              },
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                decoration: BoxDecoration(
+                  color: Colors.red.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: Colors.red.withValues(alpha: 0.35)),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    const Icon(Icons.shield, color: Colors.redAccent, size: 18),
+                    const SizedBox(width: 8),
+                    Text(
+                      _circleMemberCount > 0
+                          ? 'Notifies $_circleMemberCount Close Circle member${_circleMemberCount == 1 ? '' : 's'}'
+                          : 'No Close Circle members yet · Tap to add',
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            if (_liveAcks.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Card(
+                color: Colors.green.shade900.withValues(alpha: 0.3),
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        '✅ Circle Responses',
+                        style: TextStyle(fontWeight: FontWeight.bold, color: Colors.greenAccent),
+                      ),
+                      const SizedBox(height: 4),
+                      for (final ack in _liveAcks)
+                        Text(ack, style: const TextStyle(color: Colors.white)),
+                    ],
+                  ),
+                ),
+              ),
+            ],
             const SizedBox(height: 16),
             FilledButton.icon(
               style: FilledButton.styleFrom(backgroundColor: Colors.red, minimumSize: const Size.fromHeight(52)),

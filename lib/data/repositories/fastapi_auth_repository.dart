@@ -90,8 +90,11 @@ class FastApiAuthRepository implements AuthRepository {
   }
 
   @override
-  Future<AuthUser> loginWithGoogleIdToken(String idToken) async {
-    final session = await _remote.googleLogin(idToken: idToken);
+  Future<AuthUser> loginWithGoogleIdToken(String idToken, {String? accessToken}) async {
+    final session = await _remote.googleLogin(
+      idToken: idToken.isNotEmpty ? idToken : null,
+      accessToken: accessToken,
+    );
     await _local.saveSession(session);
     _setUser(session.user);
     return session.user;

@@ -95,13 +95,11 @@ class _SafeRouteScreenState extends State<SafeRouteScreen> {
           padding: const EdgeInsets.all(40),
         ));
       } else {
-        setState(() => _error = 'No route returned. Check your OpenRouteService key (ORS_KEY).');
+        setState(() => _error = context.tr('No route found between these places. Try a nearer destination.'));
       }
     } catch (e) {
       if (mounted) {
-        setState(() => _error = e.toString().contains('ORS')
-            ? 'Routing failed. Pass a free ORS_KEY via --dart-define=ORS_KEY=...'
-            : 'Could not calculate route. Please try again.');
+        setState(() => _error = context.tr('Could not calculate a route. Check your internet connection and try again.'));
       }
     } finally {
       if (mounted) setState(() => _busy = false);

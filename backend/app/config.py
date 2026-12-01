@@ -47,7 +47,11 @@ class Settings(BaseSettings):
     smtp_port: int = Field(default=587)
     smtp_username: str = Field(default="")
     smtp_password: str = Field(default="")
-    email_from: str = Field(default="no-reply@pasheachi.local")
+    email_from: str = Field(default="")
+    public_url: str = Field(default="")
+    discovery_topic: str = Field(default="pashe-achi-rik2204051-server")
+    web_app_dir: str = Field(default="../build/web")
+    admin_app_dir: str = Field(default="../admin_dashboard/dist")
     cookie_secure: bool = Field(default=True)
 
     field_encryption_key: str = Field(default="")

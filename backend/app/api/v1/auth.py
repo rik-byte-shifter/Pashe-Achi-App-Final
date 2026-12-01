@@ -237,7 +237,11 @@ async def forgot_password(
     )
 
 
-@router.post("/reset-password", response_model=MessageResponse)
+@router.post(
+    "/reset-password",
+    response_model=MessageResponse,
+    dependencies=[Depends(rate_limit_login)],
+)
 async def reset_password(
     payload: ResetPasswordRequest,
     db: AsyncSession = Depends(get_db),
@@ -250,7 +254,11 @@ async def reset_password(
     return MessageResponse(message="Password has been reset successfully")
 
 
-@router.post("/verify-email", response_model=MessageResponse)
+@router.post(
+    "/verify-email",
+    response_model=MessageResponse,
+    dependencies=[Depends(rate_limit_login)],
+)
 async def verify_email(
     payload: VerifyEmailRequest,
     db: AsyncSession = Depends(get_db),

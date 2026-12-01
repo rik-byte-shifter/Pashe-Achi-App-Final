@@ -39,9 +39,13 @@ class AuthInterceptor extends QueuedInterceptor {
     RequestInterceptorHandler handler,
   ) async {
     if (!_isPublicAuthPath(options.path)) {
-      final tokens = await _tokenStorage.read();
-      if (tokens != null) {
-        options.headers['Authorization'] = 'Bearer ${tokens.accessToken}';
+      try {
+        final tokens = await _tokenStorage.read();
+        if (tokens != null) {
+          options.headers['Authorization'] = 'Bearer ${tokens.accessToken}';
+        }
+      } catch (_) {
+        // A storage failure must not stall the request queue; the server answers 401.
       }
     }
     handler.next(options);
@@ -61,7 +65,10 @@ class AuthInterceptor extends QueuedInterceptor {
       return;
     }
 
-    final currentTokens = await _tokenStorage.read();
+    AuthTokens? currentTokens;
+    try {
+      currentTokens = await _tokenStorage.read();
+    } catch (_) {}
     if (currentTokens == null) {
       handler.next(err);
       return;
@@ -99,11 +106,20 @@ class AuthInterceptor extends QueuedInterceptor {
       options.extra[_retriedKey] = true;
       final retryResponse = await _dio.fetch<dynamic>(options);
       handler.resolve(retryResponse);
-    } catch (_) {
-      await _tokenStorage.clear();
-      if (onSessionExpired != null) {
-        await onSessionExpired!();
+    } on DioException catch (refreshError) {
+      final refreshStatus = refreshError.response?.statusCode;
+      final refreshRejected = refreshError.requestOptions.path.endsWith(ApiConfig.authRefresh) &&
+          (refreshStatus == 401 || refreshStatus == 403);
+      if (refreshRejected) {
+        await _tokenStorage.clear();
+        if (onSessionExpired != null) {
+          await onSessionExpired!();
+        }
+        handler.next(err);
+      } else {
+        handler.next(refreshError);
       }
+    } catch (_) {
       handler.next(err);
     }
   }

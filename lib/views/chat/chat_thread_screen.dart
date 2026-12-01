@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import '../../core/di/backend_locator.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
@@ -75,7 +73,7 @@ class _ChatThreadScreenState extends State<ChatThreadScreen> {
     if (picked == null) return;
     setState(() => _isSending = true);
     try {
-      final url = await CloudinaryStorageService.uploadChatImage(File(picked.path));
+      final url = await CloudinaryStorageService.uploadChatImage(picked);
       if (!mounted) return;
       if (url == null) {
         ScaffoldMessenger.of(context).showSnackBar(

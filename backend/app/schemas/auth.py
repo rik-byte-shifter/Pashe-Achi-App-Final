@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from typing import Literal, Optional
 
-from pydantic import BaseModel, EmailStr, Field, field_validator
+from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 
 
 def _validate_password_strength(v: str) -> str:
@@ -32,15 +32,36 @@ class RegisterRequest(BaseModel):
         return _validate_password_strength(v)
 
 
+def _loose_email(v: str) -> str:
+    """Login lookups accept any stored address (e.g. seeded *.local admins)."""
+    v = v.strip().lower()
+    local, sep, domain = v.partition("@")
+    if not sep or not local or "." not in domain:
+        raise ValueError("Enter a valid email address")
+    return v
+
+
 class LoginRequest(BaseModel):
-    email: EmailStr
+    email: str = Field(min_length=3, max_length=254)
     password: str = Field(min_length=1, max_length=128)
     device: Optional[DeviceInfo] = None
 
+    @field_validator("email")
+    @classmethod
+    def check_email(cls, v: str) -> str:
+        return _loose_email(v)
+
 
 class GoogleAuthRequest(BaseModel):
-    id_token: str = Field(min_length=20)
+    id_token: Optional[str] = Field(default=None, min_length=20)
+    access_token: Optional[str] = Field(default=None, min_length=20)
     device: Optional[DeviceInfo] = None
+
+    @model_validator(mode="after")
+    def check_token_present(self) -> "GoogleAuthRequest":
+        if not self.id_token and not self.access_token:
+            raise ValueError("Either id_token or access_token is required")
+        return self
 
 
 class RefreshRequest(BaseModel):
@@ -62,11 +83,16 @@ class ChangePasswordRequest(BaseModel):
 
 
 class ForgotPasswordRequest(BaseModel):
-    email: EmailStr
+    email: str = Field(min_length=3, max_length=254)
+
+    @field_validator("email")
+    @classmethod
+    def check_email(cls, v: str) -> str:
+        return _loose_email(v)
 
 
 class ResetPasswordRequest(BaseModel):
-    token: str = Field(min_length=16)
+    token: str = Field(min_length=6, max_length=128)
     new_password: str = Field(min_length=8, max_length=128)
 
     @field_validator("new_password")
@@ -76,11 +102,16 @@ class ResetPasswordRequest(BaseModel):
 
 
 class VerifyEmailRequest(BaseModel):
-    token: str = Field(min_length=16)
+    token: str = Field(min_length=6, max_length=128)
 
 
 class ResendVerificationRequest(BaseModel):
-    email: EmailStr
+    email: str = Field(min_length=3, max_length=254)
+
+    @field_validator("email")
+    @classmethod
+    def check_email(cls, v: str) -> str:
+        return _loose_email(v)
 
 
 class UserProfileResponse(BaseModel):

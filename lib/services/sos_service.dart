@@ -6,6 +6,7 @@ import 'package:uuid/uuid.dart';
 
 import '../core/di/backend_locator.dart';
 import '../core/logger.dart';
+import '../core/network/server_config.dart';
 import '../core/models/geo_types.dart';
 
 sealed class SosSendResult {
@@ -92,40 +93,39 @@ class SosService {
     if (user == null) return const SosFailed('Sign in to send SOS.');
 
     final location = await resolveLocation();
-    if (location == null) {
-      return const SosFailed('No location. Call 999 or send SMS to your contacts.');
-    }
+    final lat = location?.lat;
+    final lng = location?.lng;
 
     final eventId = _uuid.v4();
     try {
       final res = await _sosRepo.triggerSos(
         clientEventId: eventId,
         eventType: isStealth ? 'stealth' : 'manual',
-        lat: location.lat,
-        lng: location.lng,
+        lat: lat,
+        lng: lng,
         isStealth: isStealth,
         description: isStealth ? 'Stealth SOS triggered' : 'SOS alert triggered!',
       );
       if (res['queued'] == true || res['status'] == 'locally_queued') {
-        return SosQueuedOffline(latitude: location.lat, longitude: location.lng);
+        return SosQueuedOffline(latitude: lat ?? 0.0, longitude: lng ?? 0.0);
       }
       _activeSosId = res['id']?.toString() ?? eventId;
       final token = await startShare(
         alertId: _activeSosId!,
-        latitude: location.lat,
-        longitude: location.lng,
+        latitude: lat ?? 0.0,
+        longitude: lng ?? 0.0,
       );
       return SosCreated(
         alertId: _activeSosId!,
         sosId: _activeSosId!,
         shareToken: token,
-        latitude: location.lat,
-        longitude: location.lng,
-        lastKnown: location.lastKnown,
+        latitude: lat ?? 0.0,
+        longitude: lng ?? 0.0,
+        lastKnown: location?.lastKnown ?? true,
       );
     } catch (error, stack) {
       appLog('SOS send failed', error, stack);
-      return SosQueuedOffline(latitude: location.lat, longitude: location.lng);
+      return SosQueuedOffline(latitude: lat ?? 0.0, longitude: lng ?? 0.0);
     }
   }
 
@@ -204,7 +204,7 @@ class SosService {
 
   Future<void> flushQueue() => _sosRepo.flushOfflineQueue();
 
-  static String shareUrl(String token) => 'https://pasheachi.example/share/#$token';
+  static String shareUrl(String token) => '${ServerConfig.root}/share/$token';
 }
 
 // Keep unused GeoPoint import satisfied if referenced externally

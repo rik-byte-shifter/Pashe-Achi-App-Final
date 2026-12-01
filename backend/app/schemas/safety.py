@@ -14,7 +14,23 @@ class TrustedCircleInviteRequest(BaseModel):
 
 
 class TrustedCircleJoinRequest(BaseModel):
-    invite_token: str = Field(min_length=16)
+    invite_token: str = Field(min_length=6, max_length=2048)
+
+
+class TrustedCircleMemberRequest(BaseModel):
+    user_id: uuid.UUID
+
+
+class CircleMemberInfo(BaseModel):
+    user_id: uuid.UUID
+    display_name: str
+    email: Optional[str] = None
+    phone_number: Optional[str] = None
+    photo_url: Optional[str] = None
+    is_online: bool = False
+    last_seen_at: Optional[str] = None
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
 
 
 class TrustedCircleResponse(BaseModel):
@@ -22,12 +38,29 @@ class TrustedCircleResponse(BaseModel):
     owner_id: uuid.UUID
     name: str
     member_ids: list[uuid.UUID]
+    members: list[CircleMemberInfo] = Field(default_factory=list)
     created_at: datetime
+
+
+class JoinedCircleInfo(BaseModel):
+    circle_id: uuid.UUID
+    name: str
+    owner_id: uuid.UUID
+    owner_name: str
+    owner_photo_url: Optional[str] = None
+    is_online: bool = False
+    joined_at: datetime
+
+
+class CloseCircleOverviewResponse(BaseModel):
+    my_circle: TrustedCircleResponse
+    joined_circles: list[JoinedCircleInfo]
 
 
 class InviteResponse(BaseModel):
     circle_id: uuid.UUID
     invite_token: str
+    invite_code: Optional[str] = None
     expires_at: datetime
 
 

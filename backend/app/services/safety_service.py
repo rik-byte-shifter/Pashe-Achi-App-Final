@@ -3,27 +3,34 @@ from datetime import datetime, timedelta, timezone
 
 import jwt
 from fastapi import HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
-from app.core.security import decrypt_sensitive, encrypt_sensitive
+from app.core.security import decrypt_sensitive, encrypt_sensitive, generate_human_code
 from app.db.models import (
     AuditLog,
     CheckinSession,
     EvidenceAuditLog,
     EvidenceMetadata,
+    NotificationJob,
     RideSession,
     TrustedCircle,
     TrustedCircleMember,
+    User,
+    UserConnection,
+    UserPreference,
 )
 from app.schemas.safety import (
     CheckinCreateRequest,
     CheckinResponse,
+    CircleMemberInfo,
+    CloseCircleOverviewResponse,
     EvidenceMetadataCreateRequest,
     EvidenceMetadataResponse,
     InviteResponse,
+    JoinedCircleInfo,
     RideCreateRequest,
     RideLocationRequest,
     RideResponse,
@@ -31,6 +38,12 @@ from app.schemas.safety import (
     TrustedCircleResponse,
 )
 from app.services.sos_service import _to_wkt
+from app.websocket.manager import ws_manager
+
+
+# Short in-person invite codes -> (circle_id, expires_at). They live 10 minutes,
+# so losing them on a server restart only means generating a new code.
+_INVITE_CODES: dict[str, tuple[uuid.UUID, datetime]] = {}
 
 
 def _utcnow() -> datetime:
@@ -57,31 +70,203 @@ class SafetyService:
             created_at=circle.created_at,
         )
 
+    async def _build_circle_response(self, circle: TrustedCircle) -> TrustedCircleResponse:
+        member_ids = list(
+            (
+                await self.db.scalars(
+                    select(TrustedCircleMember.user_id).where(
+                        TrustedCircleMember.circle_id == circle.id,
+                        TrustedCircleMember.invitation_status == "accepted",
+                    )
+                )
+            ).all()
+        )
+        members: list[CircleMemberInfo] = []
+        if member_ids:
+            users = (
+                await self.db.scalars(
+                    select(User).where(User.id.in_(member_ids), User.account_status == "active")
+                )
+            ).all()
+            prefs = (
+                await self.db.scalars(select(UserPreference).where(UserPreference.user_id.in_(member_ids)))
+            ).all()
+            pref_map = {p.user_id: p for p in prefs}
+            for u in users:
+                pref = pref_map.get(u.id)
+                presence = (pref.notification_preferences or {}).get("_presence", {}) if pref else {}
+                lat = presence.get("latitude")
+                lng = presence.get("longitude")
+                members.append(
+                    CircleMemberInfo(
+                        user_id=u.id,
+                        display_name=u.display_name,
+                        email=u.email,
+                        phone_number=u.phone,
+                        photo_url=u.profile_image,
+                        is_online=bool(presence.get("is_online", False)),
+                        last_seen_at=presence.get("updated_at"),
+                        latitude=float(lat) if isinstance(lat, (int, float)) else None,
+                        longitude=float(lng) if isinstance(lng, (int, float)) else None,
+                    )
+                )
+        return TrustedCircleResponse(
+            id=circle.id,
+            owner_id=circle.owner_id,
+            name=circle.name,
+            member_ids=member_ids,
+            members=members,
+            created_at=circle.created_at,
+        )
+
+    async def _get_or_create_default_circle(self, owner_id: uuid.UUID) -> TrustedCircle:
+        circle = await self.db.scalar(
+            select(TrustedCircle).where(TrustedCircle.owner_id == owner_id).order_by(TrustedCircle.created_at.asc())
+        )
+        if circle is None:
+            circle = TrustedCircle(owner_id=owner_id, name="Close Circle")
+            self.db.add(circle)
+            await self.db.commit()
+            await self.db.refresh(circle)
+        return circle
+
     async def list_circles(self, user_id: uuid.UUID) -> list[TrustedCircleResponse]:
         owned = (
             await self.db.scalars(select(TrustedCircle).where(TrustedCircle.owner_id == user_id))
         ).all()
-        out: list[TrustedCircleResponse] = []
-        for c in owned:
-            members = list(
-                (
-                    await self.db.scalars(
-                        select(TrustedCircleMember.user_id).where(
-                            TrustedCircleMember.circle_id == c.id
-                        )
-                    )
-                ).all()
-            )
-            out.append(
-                TrustedCircleResponse(
-                    id=c.id,
-                    owner_id=c.owner_id,
-                    name=c.name,
-                    member_ids=members,
-                    created_at=c.created_at,
+        return [await self._build_circle_response(c) for c in owned]
+
+    async def get_circle_overview(self, user_id: uuid.UUID) -> CloseCircleOverviewResponse:
+        my_circle = await self._get_or_create_default_circle(user_id)
+        my_resp = await self._build_circle_response(my_circle)
+
+        joined_rows = (
+            await self.db.execute(
+                select(TrustedCircle, TrustedCircleMember, User)
+                .join(TrustedCircleMember, TrustedCircleMember.circle_id == TrustedCircle.id)
+                .join(User, User.id == TrustedCircle.owner_id)
+                .where(
+                    TrustedCircleMember.user_id == user_id,
+                    TrustedCircleMember.invitation_status == "accepted",
+                    TrustedCircle.owner_id != user_id,
+                    User.account_status == "active",
                 )
             )
-        return out
+        ).all()
+
+        owner_ids = [u.id for _, _, u in joined_rows]
+        pref_map: dict[uuid.UUID, UserPreference] = {}
+        if owner_ids:
+            prefs = (
+                await self.db.scalars(select(UserPreference).where(UserPreference.user_id.in_(owner_ids)))
+            ).all()
+            pref_map = {p.user_id: p for p in prefs}
+
+        joined: list[JoinedCircleInfo] = []
+        for circle, membership, owner in joined_rows:
+            pref = pref_map.get(owner.id)
+            presence = (pref.notification_preferences or {}).get("_presence", {}) if pref else {}
+            joined.append(
+                JoinedCircleInfo(
+                    circle_id=circle.id,
+                    name=circle.name,
+                    owner_id=owner.id,
+                    owner_name=owner.display_name,
+                    owner_photo_url=owner.profile_image,
+                    is_online=bool(presence.get("is_online", False)),
+                    joined_at=membership.joined_at,
+                )
+            )
+        return CloseCircleOverviewResponse(my_circle=my_resp, joined_circles=joined)
+
+    async def add_circle_member(self, *, owner_id: uuid.UUID, member_user_id: uuid.UUID) -> TrustedCircleResponse:
+        if member_user_id == owner_id:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot add yourself to Close Circle")
+        target = await self.db.get(User, member_user_id)
+        if target is None or target.account_status != "active":
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+        conn = await self.db.scalar(
+            select(UserConnection).where(
+                UserConnection.status == "accepted",
+                or_(
+                    (UserConnection.requester_id == owner_id) & (UserConnection.addressee_id == member_user_id),
+                    (UserConnection.requester_id == member_user_id) & (UserConnection.addressee_id == owner_id),
+                ),
+            )
+        )
+        if conn is None:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Connect with this user first before adding to Close Circle",
+            )
+
+        circle = await self._get_or_create_default_circle(owner_id)
+        existing = await self.db.scalar(
+            select(TrustedCircleMember).where(
+                TrustedCircleMember.circle_id == circle.id,
+                TrustedCircleMember.user_id == member_user_id,
+            )
+        )
+        if existing is None:
+            self.db.add(
+                TrustedCircleMember(
+                    circle_id=circle.id,
+                    user_id=member_user_id,
+                    invitation_status="accepted",
+                )
+            )
+            owner = await self.db.get(User, owner_id)
+            owner_name = owner.display_name if owner else "Someone"
+            notif_payload = {
+                "title": "Added to Close Circle",
+                "body": f"{owner_name} added you to their Close Circle. You will be notified if they trigger SOS.",
+                "data": {
+                    "type": "circle_added",
+                    "circle_id": str(circle.id),
+                    "owner_id": str(owner_id),
+                    "owner_name": owner_name,
+                },
+                "seen": False,
+            }
+            self.db.add(
+                NotificationJob(
+                    user_id=member_user_id,
+                    notification_type="circle_added",
+                    payload=notif_payload,
+                    status="pending",
+                )
+            )
+            await self.db.commit()
+            await ws_manager.broadcast(
+                channel=f"user:{member_user_id}",
+                event_type="circle_added",
+                resource_id=str(circle.id),
+                data=notif_payload,
+            )
+        else:
+            existing.invitation_status = "accepted"
+            await self.db.commit()
+        return await self._build_circle_response(circle)
+
+    async def remove_circle_member(self, *, owner_id: uuid.UUID, member_user_id: uuid.UUID) -> TrustedCircleResponse:
+        circle = await self._get_or_create_default_circle(owner_id)
+        await self.db.execute(
+            delete(TrustedCircleMember).where(
+                TrustedCircleMember.circle_id == circle.id,
+                TrustedCircleMember.user_id == member_user_id,
+            )
+        )
+        await self.db.commit()
+        return await self._build_circle_response(circle)
+
+    async def leave_circle(self, *, circle_id: uuid.UUID, user_id: uuid.UUID) -> None:
+        await self.db.execute(
+            delete(TrustedCircleMember).where(
+                TrustedCircleMember.circle_id == circle_id,
+                TrustedCircleMember.user_id == user_id,
+            )
+        )
+        await self.db.commit()
 
     async def create_invite(
         self,
@@ -106,58 +291,113 @@ class SafetyService:
             self.settings.jwt_secret_key,
             algorithm="HS256",
         )
-        return InviteResponse(circle_id=circle_id, invite_token=token, expires_at=expires_at)
+        for code, (_, code_expiry) in list(_INVITE_CODES.items()):
+            if code_expiry <= now:
+                _INVITE_CODES.pop(code, None)
+        invite_code = generate_human_code(8)
+        _INVITE_CODES[invite_code] = (circle_id, expires_at)
+        return InviteResponse(
+            circle_id=circle_id,
+            invite_token=token,
+            invite_code=invite_code,
+            expires_at=expires_at,
+        )
 
     async def join_circle(self, *, user_id: uuid.UUID, invite_token: str) -> TrustedCircleResponse:
-        try:
-            claims = jwt.decode(
-                invite_token,
-                self.settings.jwt_secret_key,
-                algorithms=["HS256"],
-                options={"require": ["purpose", "cid", "exp"]},
-            )
-        except jwt.PyJWTError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Invalid or expired circle invitation",
-            ) from exc
+        raw = invite_token.strip()
+        if raw.lower().startswith("pashe-circle:"):
+            raw = raw.split(":", 1)[1].strip()
+        short = raw.replace("-", "").replace(" ", "").upper()
+        if len(short) <= 12:
+            entry = _INVITE_CODES.get(short)
+            if entry is None or entry[1] <= _utcnow():
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Invalid or expired circle invitation",
+                )
+            circle_id = entry[0]
+        else:
+            try:
+                claims = jwt.decode(
+                    raw,
+                    self.settings.jwt_secret_key,
+                    algorithms=["HS256"],
+                    options={"require": ["purpose", "cid", "exp"]},
+                )
+            except jwt.PyJWTError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Invalid or expired circle invitation",
+                ) from exc
 
-        if claims.get("purpose") != "circle_invite":
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid invitation type")
+            if claims.get("purpose") != "circle_invite":
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid invitation type")
+            circle_id = uuid.UUID(claims["cid"])
 
-        circle_id = uuid.UUID(claims["cid"])
         circle = await self.db.get(TrustedCircle, circle_id)
         if circle is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Circle not found")
+        if circle.owner_id == user_id:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="This is your own circle invite. Share it with someone else.",
+            )
 
-        self.db.add(
-            TrustedCircleMember(
-                circle_id=circle_id,
-                user_id=user_id,
-                invitation_status="accepted",
+        existing_member = await self.db.scalar(
+            select(TrustedCircleMember).where(
+                TrustedCircleMember.circle_id == circle_id,
+                TrustedCircleMember.user_id == user_id,
             )
         )
-        try:
-            await self.db.commit()
-        except IntegrityError:
-            await self.db.rollback()
+        if existing_member is None:
+            self.db.add(
+                TrustedCircleMember(
+                    circle_id=circle_id,
+                    user_id=user_id,
+                    invitation_status="accepted",
+                )
+            )
+        else:
+            existing_member.invitation_status = "accepted"
+        await self.db.commit()
 
-        members = list(
-            (
-                await self.db.scalars(
-                    select(TrustedCircleMember.user_id).where(
-                        TrustedCircleMember.circle_id == circle_id
+        # Ensure an accepted UserConnection also exists between circle owner and joiner
+        if circle.owner_id != user_id:
+            existing_conn = await self.db.scalar(
+                select(UserConnection).where(
+                    or_(
+                        (UserConnection.requester_id == circle.owner_id) & (UserConnection.addressee_id == user_id),
+                        (UserConnection.requester_id == user_id) & (UserConnection.addressee_id == circle.owner_id),
                     )
                 )
-            ).all()
-        )
-        return TrustedCircleResponse(
-            id=circle.id,
-            owner_id=circle.owner_id,
-            name=circle.name,
-            member_ids=members,
-            created_at=circle.created_at,
-        )
+            )
+            if existing_conn is None:
+                self.db.add(
+                    UserConnection(
+                        requester_id=circle.owner_id,
+                        addressee_id=user_id,
+                        status="accepted",
+                    )
+                )
+                await self.db.commit()
+            elif existing_conn.status != "accepted":
+                existing_conn.status = "accepted"
+                await self.db.commit()
+
+            joiner = await self.db.get(User, user_id)
+            joiner_name = joiner.display_name if joiner else "Someone"
+            await ws_manager.broadcast(
+                channel=f"user:{circle.owner_id}",
+                event_type="notification",
+                resource_id=str(circle.id),
+                data={
+                    "title": f"{joiner_name} joined your Close Circle",
+                    "body": f"{joiner_name} will now get your SOS alerts and live location.",
+                    "data": {"type": "circle_added", "circle_id": str(circle.id), "user_id": str(user_id)},
+                },
+            )
+
+        return await self._build_circle_response(circle)
 
     async def start_checkin(self, *, user_id: uuid.UUID, payload: CheckinCreateRequest) -> CheckinResponse:
         row = CheckinSession(

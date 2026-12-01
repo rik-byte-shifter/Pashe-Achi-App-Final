@@ -1,5 +1,6 @@
 import base64
 import hashlib
+import re
 import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -75,9 +76,27 @@ def generate_opaque_token(nbytes: int = 48) -> str:
     return secrets.token_urlsafe(nbytes)
 
 
+_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+
+def generate_human_code(length: int = 8) -> str:
+    """Short code a person can type from an email (no 0/O/1/I ambiguity)."""
+    return "".join(secrets.choice(_CODE_ALPHABET) for _ in range(length))
+
+
 def hash_token(token: str) -> str:
     """Hash an opaque token with SHA-256 before database storage."""
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def normalize_phone_hash(phone: str | None) -> str | None:
+    """Normalize a phone number to digits and return its SHA-256 hex digest."""
+    if not phone:
+        return None
+    digits = re.sub(r"\D", "", phone)
+    if not digits:
+        return None
+    return hashlib.sha256(digits.encode("utf-8")).hexdigest()
 
 
 def create_access_token(
@@ -136,4 +155,36 @@ def verify_google_id_token(id_token: str) -> dict[str, Any]:
         raise jwt.InvalidIssuerError("Invalid Google token issuer")
     if claims.get("email_verified") is not True:
         raise ValueError("Google account email is not verified")
+    return claims
+
+
+async def verify_google_access_token(access_token: str) -> dict[str, Any]:
+    """Verify a Google OAuth2 access token (used by Google Sign-In on Web) via Google's endpoints."""
+    import httpx
+
+    settings = get_settings()
+    if not settings.google_client_id:
+        raise ValueError("GOOGLE_CLIENT_ID is not configured on the server")
+    async with httpx.AsyncClient(timeout=10) as client:
+        info_resp = await client.get(
+            "https://www.googleapis.com/oauth2/v3/tokeninfo",
+            params={"access_token": access_token},
+        )
+        if info_resp.status_code != 200:
+            raise ValueError("Invalid Google access token")
+        info = info_resp.json()
+        aud = info.get("aud") or info.get("azp")
+        if aud != settings.google_client_id:
+            raise ValueError("Google access token audience mismatch")
+        user_resp = await client.get(
+            "https://www.googleapis.com/oauth2/v3/userinfo",
+            headers={"Authorization": f"Bearer {access_token}"},
+        )
+        if user_resp.status_code != 200:
+            raise ValueError("Failed to fetch Google userinfo")
+        claims = user_resp.json()
+    if claims.get("email_verified") is not True:
+        raise ValueError("Google account email is not verified")
+    if not claims.get("sub") or not claims.get("email"):
+        raise ValueError("Google userinfo missing sub or email")
     return claims

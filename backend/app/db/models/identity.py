@@ -153,3 +153,30 @@ class AuthToken(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     used_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+class UserConnection(Base):
+    __tablename__ = "user_connections"
+    __table_args__ = (
+        UniqueConstraint("requester_id", "addressee_id", name="uq_user_connection_pair"),
+        CheckConstraint(
+            "status IN ('pending', 'accepted', 'declined')",
+            name="user_connections_status_valid",
+        ),
+        CheckConstraint("requester_id <> addressee_id", name="user_connections_no_self"),
+        Index("idx_user_connections_requester", "requester_id", "status"),
+        Index("idx_user_connections_addressee", "addressee_id", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    requester_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    addressee_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now
+    )

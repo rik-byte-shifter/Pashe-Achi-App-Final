@@ -6,6 +6,7 @@ import 'core/app_colors.dart';
 import 'core/di/backend_locator.dart';
 import 'core/feature_flags.dart';
 import 'core/locale_controller.dart';
+import 'core/network/server_config.dart';
 import 'l10n/l10n.dart';
 import 'services/ai/ai_consent.dart';
 import 'services/ai/alert_ai.dart';
@@ -27,23 +28,42 @@ import 'services/app_state_service.dart';
 
 final GlobalKey<NavigatorState> appNavigatorKey = GlobalKey<NavigatorState>();
 
+Future<void> _safeInit(String name, Future<void> Function() step) async {
+  try {
+    await step();
+  } catch (error, stack) {
+    appLog('Startup step "$name" failed', error, stack);
+  }
+}
+
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await FeatureFlags.instance.loadCache();
-  await AiConsent.instance.load();
-  await LocaleController.instance.load();
-  await AlertAi.instance.init();
+  ServerConfig.addListener((apiBase) {
+    BackendLocator.instance.apiClient.baseUrl = apiBase;
+    if (BackendLocator.instance.authRepository.currentUser != null) {
+      // Reconnect WebSocket to the newly discovered/selected server.
+      // ignore: discarded_futures
+      BackendLocator.instance.wsClient.disconnect().then((_) => BackendLocator.instance.wsClient.connect());
+    }
+  });
+  final serverReady = ServerConfig.resolve();
+  await _safeInit('feature flags', FeatureFlags.instance.loadCache);
+  await _safeInit('ai consent', AiConsent.instance.load);
+  await _safeInit('locale', LocaleController.instance.load);
+  await _safeInit('alert ai', AlertAi.instance.init);
   // Warm on-device TFLite classifiers in the background (heuristics if missing).
   // ignore: discarded_futures
-  OnDeviceMl.instance.init();
-  await SafeTimerService.instance.restore();
-  await SosService.instance.flushQueue();
-  
-  // Initialize notifications
-  await NotificationService.initialize();
+  _safeInit('on-device ml', OnDeviceMl.instance.init);
+  await _safeInit('safe timer', SafeTimerService.instance.restore);
+  await _safeInit('notifications', NotificationService.initialize);
   NotificationService.setNavigatorKey(appNavigatorKey);
-  await StealthSosService.instance.refreshFromPreferences();
-  await LowBatteryShare.instance.start();
+  if (!kIsWeb) {
+    await _safeInit('stealth sos', StealthSosService.instance.refreshFromPreferences);
+    await _safeInit('low battery share', LowBatteryShare.instance.start);
+  }
+  await serverReady.timeout(const Duration(seconds: 10), onTimeout: () => false);
+  // ignore: discarded_futures
+  _safeInit('sos queue', SosService.instance.flushQueue);
 
   runApp(const MyApp());
 }

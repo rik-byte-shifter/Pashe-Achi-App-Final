@@ -1,16 +1,17 @@
 import asyncio
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import Optional
+from typing import Any, Optional
 
 from fastapi import HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import generate_opaque_token, hash_token
 from app.db.models import (
     AuditLog,
+    BlockedUser,
     EmergencyContact,
     NotificationJob,
     SosAcknowledgement,
@@ -19,7 +20,10 @@ from app.db.models import (
     SosLocation,
     SosRecipient,
     SosShare,
+    TrustedCircle,
+    TrustedCircleMember,
     User,
+    UserPreference,
 )
 from app.schemas.sos import (
     PublicSosShareResponse,
@@ -121,7 +125,18 @@ class SosService:
                 SosRecipient.recipient_id == user_id,
             )
         )
-        return recipient is not None
+        if recipient is not None:
+            return True
+        circle_member = await self.db.scalar(
+            select(TrustedCircleMember)
+            .join(TrustedCircle, TrustedCircle.id == TrustedCircleMember.circle_id)
+            .where(
+                TrustedCircle.owner_id == sos.user_id,
+                TrustedCircleMember.user_id == user_id,
+                TrustedCircleMember.invitation_status == "accepted",
+            )
+        )
+        return circle_member is not None
 
     def _to_response(self, sos: SosEvent) -> SosResponse:
         lat, lng = _parse_wkt(sos.location)
@@ -176,18 +191,30 @@ class SosService:
             else None
         )
 
-        # Resolve registered emergency contacts by phone_hash
+        # Resolve Close Circle members + registered emergency contacts by phone_hash
+        circle_member_ids = set(
+            (
+                await self.db.scalars(
+                    select(TrustedCircleMember.user_id)
+                    .join(TrustedCircle, TrustedCircle.id == TrustedCircleMember.circle_id)
+                    .where(
+                        TrustedCircle.owner_id == user_id,
+                        TrustedCircleMember.invitation_status == "accepted",
+                    )
+                )
+            ).all()
+        )
         contact_hashes = (
             await self.db.scalars(
                 select(EmergencyContact.phone_hash).where(EmergencyContact.user_id == user_id)
             )
         ).all()
-        recipient_users: list[User] = []
+        contact_user_ids: set[uuid.UUID] = set()
         if contact_hashes:
-            recipient_users = list(
+            contact_user_ids = set(
                 (
                     await self.db.scalars(
-                        select(User).where(
+                        select(User.id).where(
                             User.phone_hash.in_(contact_hashes),
                             User.id != user_id,
                             User.account_status == "active",
@@ -195,6 +222,38 @@ class SosService:
                     )
                 ).all()
             )
+
+        candidate_ids = (circle_member_ids | contact_user_ids) - {user_id}
+        recipient_users: list[User] = []
+        if candidate_ids:
+            blocked_rows = (
+                await self.db.scalars(
+                    select(BlockedUser).where(
+                        or_(
+                            (BlockedUser.blocker_id == user_id) & (BlockedUser.blocked_id.in_(candidate_ids)),
+                            (BlockedUser.blocked_id == user_id) & (BlockedUser.blocker_id.in_(candidate_ids)),
+                        )
+                    )
+                )
+            ).all()
+            blocked_ids = {
+                b.blocked_id if b.blocker_id == user_id else b.blocker_id for b in blocked_rows
+            }
+            allowed_ids = candidate_ids - blocked_ids
+            if allowed_ids:
+                recipient_users = list(
+                    (
+                        await self.db.scalars(
+                            select(User).where(
+                                User.id.in_(allowed_ids),
+                                User.account_status == "active",
+                            )
+                        )
+                    ).all()
+                )
+
+        sender = await self.db.get(User, user_id)
+        sender_name = sender.display_name if sender else "Close Circle Member"
 
         initial_status = "notification_pending" if recipient_users else "received_by_server"
         sos = SosEvent(
@@ -224,6 +283,21 @@ class SosService:
                     )
                 )
 
+            sos_notif_data = {
+                "type": "sos_alert",
+                "sos_event_id": str(sos.id),
+                "alertId": str(sos.id),
+                "sender_id": str(user_id),
+                "sender_name": sender_name,
+                "event_type": sos.event_type,
+                "is_stealth": sos.is_stealth,
+                "latitude": payload.latitude,
+                "longitude": payload.longitude,
+            }
+            sos_notif_title = f"🚨 SOS Alert from {sender_name}"
+            sos_notif_body = (
+                f"{sender_name} triggered an SOS! Tap to view live location and respond."
+            )
             for recipient in recipient_users:
                 self.db.add(
                     SosRecipient(
@@ -237,11 +311,16 @@ class SosService:
                         user_id=recipient.id,
                         notification_type="sos_alert",
                         payload={
+                            "title": sos_notif_title,
+                            "body": sos_notif_body,
+                            "data": sos_notif_data,
                             "sos_event_id": str(sos.id),
+                            "sender_id": str(user_id),
                             "event_type": sos.event_type,
                             "is_stealth": sos.is_stealth,
                             "latitude": payload.latitude,
                             "longitude": payload.longitude,
+                            "seen": False,
                         },
                     )
                 )
@@ -284,6 +363,17 @@ class SosService:
             )
 
         resp = self._to_response(sos)
+        for recipient in recipient_users:
+            await ws_manager.broadcast(
+                channel=f"user:{recipient.id}",
+                event_type="sos_alert",
+                resource_id=str(sos.id),
+                data={
+                    "title": sos_notif_title,
+                    "body": sos_notif_body,
+                    "data": sos_notif_data,
+                },
+            )
         await ws_manager.broadcast(
             channel=f"sos:{sos.id}",
             event_type="sos.created",
@@ -447,6 +537,26 @@ class SosService:
             resource_id=str(sos.id),
             data=resp.model_dump(mode="json"),
         )
+        if sos.user_id != user_id:
+            acker = await self.db.get(User, user_id)
+            acker_name = acker.display_name if acker else "Circle member"
+            ack_payload = {
+                "title": f"✅ {acker_name} acknowledged your SOS",
+                "body": note or f"{acker_name} has seen your SOS and is responding.",
+                "data": {
+                    "type": "sos_acknowledged",
+                    "sos_event_id": str(sos.id),
+                    "user_id": str(user_id),
+                    "display_name": acker_name,
+                    "note": note,
+                },
+            }
+            await ws_manager.broadcast(
+                channel=f"user:{sos.user_id}",
+                event_type="sos.acknowledged",
+                resource_id=str(sos.id),
+                data=ack_payload,
+            )
         return resp
 
     async def resolve_sos(
@@ -478,7 +588,127 @@ class SosService:
             resource_id=str(sos.id),
             data=resp.model_dump(mode="json"),
         )
+        recipient_ids = list(
+            (
+                await self.db.scalars(
+                    select(SosRecipient.recipient_id).where(SosRecipient.sos_event_id == sos.id)
+                )
+            ).all()
+        )
+        for rid in recipient_ids:
+            await ws_manager.broadcast(
+                channel=f"user:{rid}",
+                event_type="sos.resolved",
+                resource_id=str(sos.id),
+                data=resp.model_dump(mode="json"),
+            )
         return resp
+
+    async def _enrich_sos(self, sos: SosEvent) -> dict[str, Any]:
+        lat, lng = _parse_wkt(sos.location)
+        sender = await self.db.get(User, sos.user_id)
+        pref = await self.db.get(UserPreference, sos.user_id)
+        profile_meta = ((pref.notification_preferences or {}).get("_profile", {}) if pref else {})
+        acks = (
+            await self.db.scalars(
+                select(SosAcknowledgement)
+                .where(SosAcknowledgement.sos_event_id == sos.id)
+                .order_by(SosAcknowledgement.acknowledged_at.asc())
+            )
+        ).all()
+        ack_user_ids = [a.user_id for a in acks]
+        ack_users: dict[uuid.UUID, User] = {}
+        if ack_user_ids:
+            ack_users = {
+                u.id: u
+                for u in (await self.db.scalars(select(User).where(User.id.in_(ack_user_ids)))).all()
+            }
+        return {
+            "id": str(sos.id),
+            "user_id": str(sos.user_id),
+            "event_type": sos.event_type,
+            "status": sos.status,
+            "latitude": lat,
+            "longitude": lng,
+            "accuracy_meters": sos.location_accuracy_m,
+            "location_captured_at": sos.location_captured_at.isoformat() if sos.location_captured_at else None,
+            "is_automatic": sos.is_automatic,
+            "is_stealth": sos.is_stealth,
+            "description": sos.description,
+            "created_at": sos.created_at.isoformat(),
+            "acknowledged_at": sos.acknowledged_at.isoformat() if sos.acknowledged_at else None,
+            "resolved_at": sos.resolved_at.isoformat() if sos.resolved_at else None,
+            "sender_name": sender.display_name if sender else "User",
+            "sender_photo_url": sender.profile_image if sender else None,
+            "sender_phone": sender.phone if sender else None,
+            "sender_blood_group": profile_meta.get("blood_group"),
+            "sender_emergency_note": profile_meta.get("emergency_note"),
+            "acknowledgements": [
+                {
+                    "user_id": str(a.user_id),
+                    "display_name": ack_users[a.user_id].display_name if a.user_id in ack_users else "Member",
+                    "note": a.note,
+                    "acknowledged_at": a.acknowledged_at.isoformat(),
+                }
+                for a in acks
+            ],
+        }
+
+    async def list_circle_sos(
+        self,
+        *,
+        user_id: uuid.UUID,
+        active_only: bool = True,
+    ) -> list[dict[str, Any]]:
+        recipient_event_ids = set(
+            (
+                await self.db.scalars(
+                    select(SosRecipient.sos_event_id).where(SosRecipient.recipient_id == user_id)
+                )
+            ).all()
+        )
+        circle_owner_ids = set(
+            (
+                await self.db.scalars(
+                    select(TrustedCircle.owner_id)
+                    .join(TrustedCircleMember, TrustedCircleMember.circle_id == TrustedCircle.id)
+                    .where(
+                        TrustedCircleMember.user_id == user_id,
+                        TrustedCircleMember.invitation_status == "accepted",
+                    )
+                )
+            ).all()
+        )
+        conditions = []
+        if recipient_event_ids:
+            conditions.append(SosEvent.id.in_(recipient_event_ids))
+        if circle_owner_ids:
+            conditions.append(SosEvent.user_id.in_(circle_owner_ids))
+        if not conditions:
+            return []
+
+        stmt = select(SosEvent).where(SosEvent.user_id != user_id, or_(*conditions))
+        if active_only:
+            stmt = stmt.where(SosEvent.status != "resolved")
+        rows = (await self.db.scalars(stmt.order_by(SosEvent.created_at.desc()).limit(30))).all()
+        return [await self._enrich_sos(r) for r in rows]
+
+    async def get_sos_detail(
+        self,
+        *,
+        sos_id: uuid.UUID,
+        user_id: uuid.UUID,
+        roles: list[str],
+    ) -> dict[str, Any]:
+        sos = await self.db.get(SosEvent, sos_id)
+        if sos is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="SOS not found")
+        if not await self.can_access_sos(sos_id=sos_id, user_id=user_id, roles=roles):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authorized to view SOS")
+        detail = await self._enrich_sos(sos)
+        locs = await self.list_locations(sos_id=sos_id, user_id=user_id, roles=roles)
+        detail["locations"] = [loc.model_dump(mode="json") for loc in locs]
+        return detail
 
     async def create_share(
         self,

@@ -30,7 +30,10 @@ class BackendLocator {
     connectivity: connectivity,
     onSessionExpired: () => authRepository.handleSessionExpired(),
   );
-  late final WsClient wsClient = WebSocketChannelClient(tokenStorage: tokenStorage);
+  late final WsClient wsClient = WebSocketChannelClient(
+    tokenStorage: tokenStorage,
+    refreshToken: () => apiClient.get<Map<String, dynamic>>('/auth/me'),
+  );
   late final FastApiAuthRepository authRepository = FastApiAuthRepository(
     remote: AuthRemoteDataSource(apiClient),
     local: AuthLocalDataSource(tokenStorage: tokenStorage, database: database),

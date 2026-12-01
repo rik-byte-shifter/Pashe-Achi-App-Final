@@ -1,7 +1,8 @@
-import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:cloudinary_public/cloudinary_public.dart';
 import 'package:flutter_image_compress/flutter_image_compress.dart';
+import 'package:image_picker/image_picker.dart';
 
 import '../config/cloudinary_config.dart';
 import '../core/di/backend_locator.dart';
@@ -23,50 +24,49 @@ class CloudinaryStorageService {
 
   static bool isConfigured() => cloudName != 'YOUR_CLOUD_NAME' && uploadPreset.isNotEmpty;
 
-  static Future<String?> uploadDangerAlertImage(File imageFile) =>
+  static Future<String?> uploadDangerAlertImage(XFile imageFile) =>
       _upload(imageFile, CloudinaryConfig.dangerAlertsFolder, 'danger_alerts');
 
-  static Future<String?> uploadProfilePicture(File imageFile) =>
+  static Future<String?> uploadProfilePicture(XFile imageFile) =>
       _upload(imageFile, CloudinaryConfig.profilesFolder, 'profiles');
 
-  static Future<String?> uploadChatImage(File imageFile) =>
+  static Future<String?> uploadChatImage(XFile imageFile) =>
       _upload(imageFile, 'pashe_achi/chat', 'chat');
 
-  static Future<String?> _upload(File imageFile, String folder, String publicPrefix) async {
+  static Future<String?> _upload(XFile imageFile, String folder, String publicPrefix) async {
     final user = BackendLocator.instance.authRepository.currentUser;
     if (user == null) {
       appLog('User not authenticated');
       return null;
     }
-    final compressed = await _compress(imageFile);
-    return _unsignedUpload(compressed, folder, '$publicPrefix/${user.id}_${DateTime.now().millisecondsSinceEpoch}');
+    final original = await imageFile.readAsBytes();
+    final bytes = await _compress(original);
+    final name = '${user.id}_${DateTime.now().millisecondsSinceEpoch}';
+    return _unsignedUpload(bytes, folder, '$publicPrefix/$name', name);
   }
 
-  static Future<File> _compress(File imageFile) async {
+  static Future<Uint8List> _compress(Uint8List original) async {
     try {
-      final target = File(
-        '${Directory.systemTemp.path}${Platform.pathSeparator}pashe_${DateTime.now().millisecondsSinceEpoch}.jpg',
-      );
-      final result = await FlutterImageCompress.compressAndGetFile(
-        imageFile.absolute.path,
-        target.path,
+      final result = await FlutterImageCompress.compressWithList(
+        original,
         minWidth: 1280,
         minHeight: 1280,
         quality: 80,
         format: CompressFormat.jpeg,
       );
-      return result != null ? File(result.path) : imageFile;
+      return result.isNotEmpty ? result : original;
     } catch (error, stack) {
       appLog('Image compression failed; uploading original', error, stack);
-      return imageFile;
+      return original;
     }
   }
 
-  static Future<String?> _unsignedUpload(File imageFile, String folder, String publicId) async {
+  static Future<String?> _unsignedUpload(Uint8List bytes, String folder, String publicId, String name) async {
     try {
       final response = await cloudinary.uploadFile(
-        CloudinaryFile.fromFile(
-          imageFile.path,
+        CloudinaryFile.fromBytesData(
+          bytes,
+          identifier: '$name.jpg',
           resourceType: CloudinaryResourceType.Image,
           folder: folder,
           publicId: publicId,

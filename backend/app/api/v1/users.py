@@ -4,11 +4,20 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.permissions import AuthenticatedUser, require_authenticated
-from app.db.models import User, UserPreference, UserSession
+from app.core.security import normalize_phone_hash
+from app.db.models import (
+    BlockedUser,
+    TrustedCircle,
+    TrustedCircleMember,
+    User,
+    UserConnection,
+    UserPreference,
+    UserSession,
+)
 from app.db.session import get_db
 from app.schemas.auth import MessageResponse
 from app.services.geo_service import haversine_km, validate_wgs84
@@ -76,6 +85,7 @@ async def update_my_profile(
         user.display_name = payload.display_name.strip()
     if payload.phone_number is not None:
         user.phone = payload.phone_number.strip() or None
+        user.phone_hash = normalize_phone_hash(user.phone)
     if payload.photo_url is not None:
         user.profile_image = payload.photo_url.strip() or None
     if payload.preferred_language is not None:
@@ -197,25 +207,188 @@ async def nearby_users(
     return results
 
 
+@router.get("/search")
+async def search_users(
+    q: str = Query(min_length=1, max_length=100),
+    limit: int = Query(default=25, ge=1, le=50),
+    current: AuthenticatedUser = Depends(require_authenticated),
+    db: AsyncSession = Depends(get_db),
+) -> list[dict[str, Any]]:
+    query_str = q.strip()
+    if not query_str:
+        return []
+    like_pattern = f"%{query_str}%"
+    phone_h = normalize_phone_hash(query_str)
+
+    blocked_ids = set(
+        (
+            await db.scalars(
+                select(BlockedUser.blocked_id).where(BlockedUser.blocker_id == current.user.id)
+            )
+        ).all()
+    )
+    blocked_by_ids = set(
+        (
+            await db.scalars(
+                select(BlockedUser.blocker_id).where(BlockedUser.blocked_id == current.user.id)
+            )
+        ).all()
+    )
+    excluded = blocked_ids | blocked_by_ids | {current.user.id}
+
+    filters = [
+        User.display_name.ilike(like_pattern),
+        User.email.ilike(like_pattern),
+        User.phone.ilike(like_pattern),
+    ]
+    if phone_h:
+        filters.append(User.phone_hash == phone_h)
+
+    stmt = (
+        select(User)
+        .where(
+            User.account_status == "active",
+            User.id.notin_(excluded),
+            or_(*filters),
+        )
+        .limit(limit)
+    )
+    users = (await db.scalars(stmt)).all()
+    if not users:
+        return []
+
+    user_ids = [u.id for u in users]
+    prefs = (
+        await db.scalars(select(UserPreference).where(UserPreference.user_id.in_(user_ids)))
+    ).all()
+    pref_map = {p.user_id: p for p in prefs}
+
+    conns = (
+        await db.scalars(
+            select(UserConnection).where(
+                or_(
+                    (UserConnection.requester_id == current.user.id)
+                    & (UserConnection.addressee_id.in_(user_ids)),
+                    (UserConnection.addressee_id == current.user.id)
+                    & (UserConnection.requester_id.in_(user_ids)),
+                )
+            )
+        )
+    ).all()
+    conn_map: dict[uuid.UUID, tuple[str, str]] = {}
+    for c in conns:
+        peer = c.addressee_id if c.requester_id == current.user.id else c.requester_id
+        direction = "outgoing" if c.requester_id == current.user.id else "incoming"
+        conn_map[peer] = (c.status, direction)
+
+    my_circle = await db.scalar(
+        select(TrustedCircle).where(TrustedCircle.owner_id == current.user.id)
+    )
+    circle_member_ids: set[uuid.UUID] = set()
+    if my_circle is not None:
+        circle_member_ids = set(
+            (
+                await db.scalars(
+                    select(TrustedCircleMember.user_id).where(
+                        TrustedCircleMember.circle_id == my_circle.id,
+                        TrustedCircleMember.invitation_status == "accepted",
+                    )
+                )
+            ).all()
+        )
+
+    out: list[dict[str, Any]] = []
+    for u in users:
+        pref = pref_map.get(u.id)
+        presence = (pref.notification_preferences or {}).get("_presence", {}) if pref else {}
+        conn_status, conn_dir = conn_map.get(u.id, ("none", "none"))
+        out.append(
+            {
+                "id": str(u.id),
+                "display_name": u.display_name,
+                "email": u.email,
+                "photo_url": u.profile_image,
+                "is_online": bool(presence.get("is_online", False)),
+                "connection_status": conn_status,
+                "connection_direction": conn_dir,
+                "in_close_circle": u.id in circle_member_ids,
+            }
+        )
+    return out
+
+
 @router.get("/contacts")
 async def list_chat_directory(
     current: AuthenticatedUser = Depends(require_authenticated),
     db: AsyncSession = Depends(get_db),
 ) -> list[dict[str, Any]]:
+    blocked_ids = set(
+        (
+            await db.scalars(
+                select(BlockedUser.blocked_id).where(BlockedUser.blocker_id == current.user.id)
+            )
+        ).all()
+    )
+    blocked_by_ids = set(
+        (
+            await db.scalars(
+                select(BlockedUser.blocker_id).where(BlockedUser.blocked_id == current.user.id)
+            )
+        ).all()
+    )
+    excluded = blocked_ids | blocked_by_ids | {current.user.id}
+
     users = (
         await db.scalars(
             select(User)
-            .where(User.account_status == "active", User.id != current.user.id)
+            .where(User.account_status == "active", User.id.notin_(excluded))
             .limit(100)
         )
     ).all()
+    user_ids = [u.id for u in users]
+    pref_map: dict[uuid.UUID, UserPreference] = {}
+    conn_ids: set[uuid.UUID] = set()
+    if user_ids:
+        prefs = (
+            await db.scalars(select(UserPreference).where(UserPreference.user_id.in_(user_ids)))
+        ).all()
+        pref_map = {p.user_id: p for p in prefs}
+        conns = (
+            await db.scalars(
+                select(UserConnection).where(
+                    UserConnection.status == "accepted",
+                    or_(
+                        (UserConnection.requester_id == current.user.id)
+                        & (UserConnection.addressee_id.in_(user_ids)),
+                        (UserConnection.addressee_id == current.user.id)
+                        & (UserConnection.requester_id.in_(user_ids)),
+                    ),
+                )
+            )
+        ).all()
+        for c in conns:
+            conn_ids.add(c.addressee_id if c.requester_id == current.user.id else c.requester_id)
+
+    # Sort connected users first, then online users
+    def _sort_key(u: User) -> tuple[int, int, str]:
+        pref = pref_map.get(u.id)
+        presence = (pref.notification_preferences or {}).get("_presence", {}) if pref else {}
+        is_conn = 0 if u.id in conn_ids else 1
+        is_on = 0 if presence.get("is_online") else 1
+        return (is_conn, is_on, u.display_name.lower())
+
+    users_sorted = sorted(users, key=_sort_key)
     return [
         {
             "id": str(u.id),
             "display_name": u.display_name,
             "photo_url": u.profile_image,
+            "is_online": bool(
+                ((pref_map.get(u.id).notification_preferences or {}).get("_presence", {}) if pref_map.get(u.id) else {}).get("is_online", False)
+            ),
+            "is_connected": u.id in conn_ids,
         }
-        for u in users
+        for u in users_sorted
     ]
 
 

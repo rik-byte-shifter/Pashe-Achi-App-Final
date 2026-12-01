@@ -44,13 +44,15 @@ class AuthRemoteDataSource {
   }
 
   Future<AuthSessionResult> googleLogin({
-    required String idToken,
+    String? idToken,
+    String? accessToken,
     Map<String, dynamic>? device,
   }) async {
     final data = await _client.post<Map<String, dynamic>>(
       ApiConfig.authGoogle,
       data: {
-        'id_token': idToken,
+        if (idToken != null && idToken.isNotEmpty) 'id_token': idToken,
+        if (accessToken != null && accessToken.isNotEmpty) 'access_token': accessToken,
         if (device != null) 'device': device,
       },
     );

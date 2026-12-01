@@ -16,6 +16,7 @@ EXPECTED_TABLES = {
     "devices",
     "user_preferences",
     "emergency_contacts",
+    "user_connections",
     "auth_tokens",
     # SOS
     "sos_events",

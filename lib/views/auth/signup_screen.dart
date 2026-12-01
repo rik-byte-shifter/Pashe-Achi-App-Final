@@ -5,6 +5,7 @@ import '../home/home_screen.dart';
 import 'login_screen.dart';
 import '../../services/auth_service.dart';
 import '../../services/session_preferences_service.dart';
+import '../../widgets/server_status_chip.dart';
 import 'package:pashe_achi_app_project/l10n/l10n.dart';
 
 class SignupScreen extends StatefulWidget {
@@ -177,6 +178,8 @@ class _SignupScreenState extends State<SignupScreen> {
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
+            const ServerStatusChip(),
+            const SizedBox(height: 24),
             Text(context.tr('Create Account'),
               style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold, color: Colors.white),
             ),
@@ -304,6 +307,7 @@ class _SignupScreenState extends State<SignupScreen> {
                     : Text(context.tr('Sign Up'), style: TextStyle(fontSize: 18, color: Colors.white)),
               ),
             ),
+            if (AuthService.googleSignInAvailable) ...[
             const SizedBox(height: 15),
 
             // Google Sign-In Button
@@ -327,6 +331,7 @@ class _SignupScreenState extends State<SignupScreen> {
                 ],
               ),
             ),
+            ],
             const SizedBox(height: 15),
 
             // Already have an account?
@@ -336,7 +341,11 @@ class _SignupScreenState extends State<SignupScreen> {
                 Text(context.tr('Already have an account?'), style: TextStyle(color: Colors.white70)),
                 TextButton(
                   onPressed: () {
-                    Navigator.push(context, MaterialPageRoute(builder: (context) => LoginScreen()));
+                    if (Navigator.canPop(context)) {
+                      Navigator.pop(context);
+                    } else {
+                      Navigator.pushReplacement(context, MaterialPageRoute(builder: (context) => const LoginScreen()));
+                    }
                   },
                   child: Text(context.tr('Login'), style: TextStyle(color: AppColors.accentLight)),
                 ),

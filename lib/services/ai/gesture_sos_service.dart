@@ -2,7 +2,8 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:sensors_plus/sensors_plus.dart';
-import 'package:tflite_flutter/tflite_flutter.dart';
+import 'package:tflite_flutter/tflite_flutter.dart'
+    if (dart.library.js_interop) 'on_device/tflite_web_stub.dart';
 
 import '../../core/logger.dart';
 import 'fall_detect.dart';

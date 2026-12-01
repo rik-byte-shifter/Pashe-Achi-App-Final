@@ -8,7 +8,7 @@ import 'package:fluttertoast/fluttertoast.dart';
 import 'package:image_picker/image_picker.dart';
 import '../../services/cloudinary_storage_service.dart';
 import 'dart:async';
-import 'dart:io';
+import 'package:flutter/foundation.dart' show kIsWeb, Uint8List;
 import '../../models/danger_alert.dart';
 import '../../models/chat_contact.dart';
 import '../../services/danger_alert_service.dart';
@@ -52,7 +52,8 @@ class _DangerAlertScreenState extends State<DangerAlertScreen> with TickerProvid
   String? _depth;
   bool _anonymous = false;
   int _severity = 3;
-  File? _imageFile;
+  XFile? _imageFile;
+  Uint8List? _imageBytes;
   bool _isLoading = false;
   Position? _currentPosition;
   TabController? _tabController;
@@ -202,18 +203,24 @@ class _DangerAlertScreenState extends State<DangerAlertScreen> with TickerProvid
     final XFile? image = await picker.pickImage(source: ImageSource.camera);
 
     if (image != null && mounted) {
+      final previewBytes = await image.readAsBytes();
+      if (!mounted) return;
       setState(() {
-        _imageFile = File(image.path);
+        _imageFile = image;
+        _imageBytes = previewBytes;
       });
       try {
-        final labeler = ImageLabeler(options: ImageLabelerOptions(confidenceThreshold: 0.6));
-        final labels = await labeler.processImage(InputImage.fromFilePath(image.path));
-        await labeler.close();
-        final labelNames = labels.map((label) => label.label).toList();
+        var labelNames = <String>[];
+        if (!kIsWeb) {
+          final labeler = ImageLabeler(options: ImageLabelerOptions(confidenceThreshold: 0.6));
+          final labels = await labeler.processImage(InputImage.fromFilePath(image.path));
+          await labeler.close();
+          labelNames = labels.map((label) => label.label).toList();
+        }
 
         // On-device flood depth / road-hazard triage before upload.
         if (AiConsent.instance.alertAssist || FeatureFlags.instance.aiAlertAssist) {
-          final bytes = await File(image.path).readAsBytes();
+          final bytes = previewBytes;
           final rgb = DisasterVisionClassifier.rgbFromBytesResized(bytes);
           final vision = await DisasterVisionClassifier.instance.classifyRgb(
             rgb,
@@ -958,7 +965,9 @@ class _DangerAlertScreenState extends State<DangerAlertScreen> with TickerProvid
                             children: [
                               ClipRRect(
                                 borderRadius: BorderRadius.circular(10),
-                                child: Image.file(_imageFile!, fit: BoxFit.cover),
+                                child: _imageBytes != null
+                                    ? Image.memory(_imageBytes!, fit: BoxFit.cover)
+                                    : const SizedBox.shrink(),
                               ),
                               Positioned(
                                 top: -10,

@@ -9,9 +9,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
 from app.core.security import (
     create_access_token,
+    generate_human_code,
     generate_opaque_token,
     hash_password,
     hash_token,
+    verify_google_access_token,
     verify_google_id_token,
     verify_password,
 )
@@ -153,7 +155,7 @@ class AuthService:
         )
 
     async def _issue_auth_token(self, *, user_id: uuid.UUID, token_type: str, ttl: timedelta) -> str:
-        plain = generate_opaque_token(32)
+        plain = generate_human_code()
         self.db.add(
             AuthToken(
                 user_id=user_id,
@@ -250,7 +252,10 @@ class AuthService:
 
     async def google_login(self, payload: GoogleAuthRequest) -> AuthTokenResponse:
         try:
-            claims = verify_google_id_token(payload.id_token)
+            if payload.id_token:
+                claims = verify_google_id_token(payload.id_token)
+            else:
+                claims = await verify_google_access_token(payload.access_token or "")
         except Exception as exc:
             await self._audit(
                 actor_id=None,
@@ -438,13 +443,17 @@ class AuthService:
         await self.email_provider.send_email(
             to_email=normalized_email,
             subject="Reset your Pashe Achi password",
-            body=f"Your password reset token: {token}",
+            body=(
+                f"Your Pashe Achi password reset code is: {token}\n\n"
+                f"Enter it in the app within {self.settings.password_reset_expire_minutes} minutes. "
+                "If you did not ask for this, you can ignore this email."
+            ),
         )
 
     async def reset_password(self, *, token: str, new_password: str) -> None:
         row = await self.db.scalar(
             select(AuthToken).where(
-                AuthToken.token_hash == hash_token(token),
+                AuthToken.token_hash == hash_token(token.strip().upper()),
                 AuthToken.token_type == "password_reset",
             )
         )
@@ -479,7 +488,7 @@ class AuthService:
     async def verify_email(self, token: str) -> None:
         row = await self.db.scalar(
             select(AuthToken).where(
-                AuthToken.token_hash == hash_token(token),
+                AuthToken.token_hash == hash_token(token.strip().upper()),
                 AuthToken.token_type == "email_verify",
             )
         )

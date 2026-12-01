@@ -1,4 +1,5 @@
 from datetime import timedelta
+import re
 import uuid
 
 import pytest
@@ -25,6 +26,12 @@ from app.db.models import (
 from app.db.session import get_db
 from app.integrations.email import ConsoleEmailProvider, get_email_provider
 from app.main import app
+
+
+def _code_from(body: str) -> str:
+    match = re.search(r"\b[A-HJ-NP-Z2-9]{8}\b", body)
+    assert match, body
+    return match.group(0)
 
 
 @compiles(PG_UUID, "sqlite")
@@ -119,7 +126,7 @@ async def test_register_verify_email_and_device_registration(test_ctx) -> None:
 
     # Verify email using issued token
     assert len(email_provider.sent_messages) == 1
-    token = email_provider.sent_messages[0][2].split(": ")[-1]
+    token = _code_from(email_provider.sent_messages[0][2])
     verify_res = await client.post("/api/v1/auth/verify-email", json={"token": token})
     assert verify_res.status_code == 200
 
@@ -349,7 +356,7 @@ async def test_password_recovery_and_change_password(test_ctx) -> None:
         json={"email": "recover@example.com"},
     )
     assert known.status_code == 200
-    reset_token = email_provider.sent_messages[-1][2].split(": ")[-1]
+    reset_token = _code_from(email_provider.sent_messages[-1][2])
 
     reset = await client.post(
         "/api/v1/auth/reset-password",

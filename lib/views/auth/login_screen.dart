@@ -7,6 +7,7 @@ import '../../core/auth_errors.dart';
 import '../../core/form_validators.dart';
 import '../../services/auth_service.dart';
 import '../../services/session_preferences_service.dart';
+import '../../widgets/server_status_chip.dart';
 import 'package:pashe_achi_app_project/l10n/l10n.dart';
 
 class LoginScreen extends StatefulWidget {
@@ -145,6 +146,8 @@ class _LoginScreenState extends State<LoginScreen> {
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
+            const ServerStatusChip(),
+            const SizedBox(height: 24),
             ShaderMask(
               shaderCallback: (bounds) => AppColors.accentGradient.createShader(bounds),
               child: Text(
@@ -286,6 +289,7 @@ class _LoginScreenState extends State<LoginScreen> {
                 ),
               ),
             ),
+            if (AuthService.googleSignInAvailable) ...[
             const SizedBox(height: 16),
             SizedBox(
               width: double.infinity,
@@ -311,6 +315,7 @@ class _LoginScreenState extends State<LoginScreen> {
                 ),
               ),
             ),
+            ],
             const SizedBox(height: 15),
             Row(
               mainAxisAlignment: MainAxisAlignment.center,

@@ -1,6 +1,7 @@
 import uuid
+from typing import Any
 
-from fastapi import APIRouter, Depends, Response, status
+from fastapi import APIRouter, Depends, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.permissions import AuthenticatedUser, require_authenticated
@@ -45,6 +46,31 @@ async def list_sos(
     db: AsyncSession = Depends(get_db),
 ) -> list[SosResponse]:
     return await SosService(db).list_my_sos(current.user.id)
+
+
+@router.get("/sos/circle/feed")
+async def list_circle_sos_feed(
+    active_only: bool = Query(default=True),
+    current: AuthenticatedUser = Depends(require_authenticated),
+    db: AsyncSession = Depends(get_db),
+) -> list[dict[str, Any]]:
+    return await SosService(db).list_circle_sos(
+        user_id=current.user.id,
+        active_only=active_only,
+    )
+
+
+@router.get("/sos/{sos_id}/detail")
+async def get_sos_detail(
+    sos_id: uuid.UUID,
+    current: AuthenticatedUser = Depends(require_authenticated),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    return await SosService(db).get_sos_detail(
+        sos_id=sos_id,
+        user_id=current.user.id,
+        roles=current.roles,
+    )
 
 
 @router.get("/sos/{sos_id}", response_model=SosResponse)

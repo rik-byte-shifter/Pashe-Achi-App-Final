@@ -1,4 +1,3 @@
-import 'dart:io';
 import 'package:flutter/material.dart';
 import '../../core/app_colors.dart';
 import '../../core/di/backend_locator.dart';
@@ -51,7 +50,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
     setState(() => _isUploadingImage = true);
     try {
-      final imageUrl = await CloudinaryStorageService.uploadProfilePicture(File(xFile.path));
+      final imageUrl = await CloudinaryStorageService.uploadProfilePicture(xFile);
       if (imageUrl == null) {
         Fluttertoast.showToast(msg: context.tr('Failed to upload profile image'));
         return;

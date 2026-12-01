@@ -1,6 +1,10 @@
 import { getAccessToken } from './client';
 
-const WS_BASE = import.meta.env.VITE_WS_BASE_URL || 'ws://localhost:8000/ws';
+const WS_BASE =
+  import.meta.env.VITE_WS_BASE_URL ||
+  (window.location.port !== '5173'
+    ? `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}/ws`
+    : 'ws://localhost:8000/ws');
 
 export interface WsEnvelope {
   event_id: string;

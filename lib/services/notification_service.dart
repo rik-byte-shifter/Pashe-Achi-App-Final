@@ -1,6 +1,7 @@
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import '../core/di/backend_locator.dart';
 import '../core/models/geo_types.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:audioplayers/audioplayers.dart';
@@ -14,8 +15,11 @@ import '../core/feature_flags.dart';
 import '../l10n/l10n.dart';
 import 'women/circle_service.dart';
 import '../core/logger.dart';
+import '../views/home/circle_sos_detail_screen.dart';
+import '../views/home/connections_screen.dart';
 import '../views/home/map_screen.dart';
 import '../views/home/notify_contacts_screen.dart';
+import '../views/women/circle_screen.dart';
 import 'stealth_cancel.dart';
 
 class NotificationService {
@@ -34,48 +38,50 @@ class NotificationService {
 
   // Initialize notifications
   static Future<void> initialize() async {
-    // Initialize local notifications
-    const AndroidInitializationSettings initializationSettingsAndroid =
-        AndroidInitializationSettings('@mipmap/ic_launcher');
+    if (!kIsWeb) {
+      // Initialize local notifications
+      const AndroidInitializationSettings initializationSettingsAndroid =
+          AndroidInitializationSettings('@mipmap/ic_launcher');
 
-    const DarwinInitializationSettings initializationSettingsIOS =
-        DarwinInitializationSettings(
-      requestAlertPermission: true,
-      requestBadgePermission: true,
-      requestSoundPermission: true,
-    );
+      const DarwinInitializationSettings initializationSettingsIOS =
+          DarwinInitializationSettings(
+        requestAlertPermission: true,
+        requestBadgePermission: true,
+        requestSoundPermission: true,
+      );
 
-    const InitializationSettings initializationSettings = InitializationSettings(
-      android: initializationSettingsAndroid,
-      iOS: initializationSettingsIOS,
-    );
+      const InitializationSettings initializationSettings = InitializationSettings(
+        android: initializationSettingsAndroid,
+        iOS: initializationSettingsIOS,
+      );
 
-    await _localNotifications.initialize(
-      initializationSettings,
-      onDidReceiveNotificationResponse: _onNotificationTapped,
-      onDidReceiveBackgroundNotificationResponse: stealthNotificationBackground,
-    );
+      await _localNotifications.initialize(
+        initializationSettings,
+        onDidReceiveNotificationResponse: _onNotificationTapped,
+        onDidReceiveBackgroundNotificationResponse: stealthNotificationBackground,
+      );
 
-    // Create notification channel for Android
-    final channel = AndroidNotificationChannel(
-      'danger_alerts_channel',
-      L10n.t('Danger Alerts'),
-      description: L10n.t('Notifications for danger alerts and emergencies'),
-      importance: Importance.high,
-      playSound: true,
-    );
+      // Create notification channel for Android
+      final channel = AndroidNotificationChannel(
+        'danger_alerts_channel',
+        L10n.t('Danger Alerts'),
+        description: L10n.t('Notifications for danger alerts and emergencies'),
+        importance: Importance.high,
+        playSound: true,
+      );
 
-    final androidPlugin = _localNotifications
-        .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
-    await androidPlugin?.createNotificationChannel(channel);
-    await androidPlugin?.createNotificationChannel(
-      const AndroidNotificationChannel(
-        'stealth_confirm',
-        'Stealth confirm',
-        description: 'Cancellable stealth SOS countdown',
-        importance: Importance.max,
-      ),
-    );
+      final androidPlugin = _localNotifications
+          .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+      await androidPlugin?.createNotificationChannel(channel);
+      await androidPlugin?.createNotificationChannel(
+        const AndroidNotificationChannel(
+          'stealth_confirm',
+          'Stealth confirm',
+          description: 'Cancellable stealth SOS countdown',
+          importance: Importance.max,
+        ),
+      );
+    }
 
     // Listen for in-app WebSocket notifications.
     _authSubscription?.cancel();
@@ -152,6 +158,7 @@ class NotificationService {
     required String body,
     Map<String, dynamic> data = const {},
   }) async {
+    if (kIsWeb) return;
     final isEmergencyAlert = data['type'] == 'emergency_alert' ||
         data['type'] == 'danger_alert' ||
         title.contains('SOS') ||
@@ -446,11 +453,25 @@ class NotificationService {
     }
 
     _inAppNotificationSubscription?.cancel();
+    final previousUserId = _currentInAppUserId;
     _currentInAppUserId = userId;
+    final ws = BackendLocator.instance.wsClient;
 
     if (userId == null) {
+      // ignore: discarded_futures
+      ws.disconnect();
       return;
     }
+
+    // Ensure WebSocket is connected (as this user) and subscribed to the personal channel.
+    Future<void> start() async {
+      if (previousUserId != null && previousUserId != userId) await ws.disconnect();
+      ws.subscribe('user:$userId');
+      await ws.connect();
+    }
+
+    // ignore: discarded_futures
+    start();
 
     _inAppNotificationSubscription =
         BackendLocator.instance.wsClient.events.listen((wsEvent) async {
@@ -458,7 +479,11 @@ class NotificationService {
       if (type != 'notification' &&
           type != 'emergency_alert' &&
           type != 'danger_alert' &&
-          type != 'sos_alert') {
+          type != 'sos_alert' &&
+          type != 'sos.acknowledged' &&
+          type != 'connection_request' &&
+          type != 'connection_accepted' &&
+          type != 'circle_added') {
         return;
       }
       final event = wsEvent.data;
@@ -477,16 +502,67 @@ class NotificationService {
       );
       if (_isDuplicateNotification(dedupeKey)) return;
 
-      await _playNotificationSound();
-      await _showLocalNotification(
-        id: id,
-        title: title,
-        body: body,
-        data: payloadData,
-      );
+      try {
+        await _playNotificationSound();
+      } catch (_) {}
+      try {
+        await _showLocalNotification(
+          id: id,
+          title: title,
+          body: body,
+          data: payloadData,
+        );
+      } catch (_) {}
+      _showInAppAlert(type: type, title: title, body: body, data: payloadData);
     }, onError: (error) {
       appLog('In-app notification stream error: $error');
     });
+  }
+
+  static void _showInAppAlert({
+    required String type,
+    required String title,
+    required String body,
+    required Map<String, dynamic> data,
+  }) {
+    final context = _navigatorKey?.currentContext;
+    if (context == null) return;
+    final payload = {...data, if (data['type'] == null) 'type': type};
+    if (type == 'sos_alert' || payload['type'] == 'sos_alert') {
+      showDialog<void>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          backgroundColor: Colors.red.shade900,
+          icon: const Icon(Icons.sos_rounded, color: Colors.white, size: 48),
+          title: Text(title, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+          content: Text(body, style: const TextStyle(color: Colors.white70)),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: Text(L10n.t('Later'), style: const TextStyle(color: Colors.white70)),
+            ),
+            FilledButton.icon(
+              style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: Colors.red.shade900),
+              onPressed: () {
+                Navigator.pop(dialogContext);
+                _navigateFromPayload(payload);
+              },
+              icon: const Icon(Icons.location_on),
+              label: Text(L10n.t('View live location')),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    messenger?.showSnackBar(
+      SnackBar(
+        duration: const Duration(seconds: 6),
+        content: Text('$title\n$body', maxLines: 3, overflow: TextOverflow.ellipsis),
+        action: SnackBarAction(label: L10n.t('Open'), onPressed: () => _navigateFromPayload(payload)),
+      ),
+    );
   }
 
   static void openFromData(Map<String, dynamic> payload) => _navigateFromPayload(payload);
@@ -503,6 +579,29 @@ class NotificationService {
         MaterialPageRoute(
           builder: (_) => NotifyContactsScreen(latitude: lat, longitude: lng),
         ),
+      );
+      return;
+    }
+
+    final payloadType = payload['type']?.toString();
+    final sosEventId = payload['sos_event_id']?.toString();
+    if (payloadType == 'sos_alert' && sosEventId != null && sosEventId.isNotEmpty) {
+      nav.push(
+        MaterialPageRoute(
+          builder: (_) => CircleSosDetailScreen(sosId: sosEventId),
+        ),
+      );
+      return;
+    }
+    if (payloadType == 'connection_request' || payloadType == 'connection_accepted') {
+      nav.push(
+        MaterialPageRoute(builder: (_) => const ConnectionsScreen()),
+      );
+      return;
+    }
+    if (payloadType == 'circle_added') {
+      nav.push(
+        MaterialPageRoute(builder: (_) => const CircleScreen()),
       );
       return;
     }

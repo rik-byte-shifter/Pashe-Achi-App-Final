@@ -1,19 +1,16 @@
+import 'server_config.dart';
+
 /// Central API configuration for Pashe Achi 2.0 FastAPI backend.
 ///
-/// Configure via `--dart-define=API_BASE_URL=...` and `--dart-define=WS_BASE_URL=...`.
+/// The server is resolved at runtime by [ServerConfig]; `--dart-define=API_BASE_URL=...`
+/// and `--dart-define=WS_BASE_URL=...` still force a fixed server.
 /// Never store API secrets or database credentials in this file.
 class ApiConfig {
   ApiConfig._();
 
-  static const String baseUrl = String.fromEnvironment(
-    'API_BASE_URL',
-    defaultValue: 'http://192.168.0.106:8000/api/v1',
-  );
+  static String get baseUrl => ServerConfig.apiBase;
 
-  static const String wsBaseUrl = String.fromEnvironment(
-    'WS_BASE_URL',
-    defaultValue: 'ws://192.168.0.106:8000/ws',
-  );
+  static String get wsBaseUrl => ServerConfig.wsBase;
 
   static const Duration connectTimeout = Duration(seconds: 10);
   static const Duration receiveTimeout = Duration(seconds: 20);

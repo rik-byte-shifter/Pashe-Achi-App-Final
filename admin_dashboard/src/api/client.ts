@@ -1,5 +1,8 @@
+const SERVED_BY_BACKEND = window.location.port !== '5173';
+
 const API_BASE =
-  import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api/v1';
+  import.meta.env.VITE_API_BASE_URL ||
+  (SERVED_BY_BACKEND ? `${window.location.origin}/api/v1` : 'http://localhost:8000/api/v1');
 
 const ACCESS_KEY = 'pashe_admin_access_token';
 const REFRESH_KEY = 'pashe_admin_refresh_token';

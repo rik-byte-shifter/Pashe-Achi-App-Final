@@ -9,6 +9,7 @@ from app.schemas.auth import MessageResponse
 from app.schemas.safety import (
     CheckinCreateRequest,
     CheckinResponse,
+    CloseCircleOverviewResponse,
     EvidenceMetadataCreateRequest,
     EvidenceMetadataResponse,
     InviteResponse,
@@ -19,6 +20,7 @@ from app.schemas.safety import (
     TrustedCircleCreateRequest,
     TrustedCircleInviteRequest,
     TrustedCircleJoinRequest,
+    TrustedCircleMemberRequest,
     TrustedCircleResponse,
 )
 from app.services.safety_service import SafetyService
@@ -41,6 +43,48 @@ async def list_circles(
     db: AsyncSession = Depends(get_db),
 ) -> list[TrustedCircleResponse]:
     return await SafetyService(db).list_circles(current.user.id)
+
+
+@router.get("/trusted-circles/overview", response_model=CloseCircleOverviewResponse)
+async def get_circle_overview(
+    current: AuthenticatedUser = Depends(require_authenticated),
+    db: AsyncSession = Depends(get_db),
+) -> CloseCircleOverviewResponse:
+    return await SafetyService(db).get_circle_overview(current.user.id)
+
+
+@router.post("/trusted-circles/members", response_model=TrustedCircleResponse, status_code=status.HTTP_201_CREATED)
+async def add_circle_member(
+    payload: TrustedCircleMemberRequest,
+    current: AuthenticatedUser = Depends(require_authenticated),
+    db: AsyncSession = Depends(get_db),
+) -> TrustedCircleResponse:
+    return await SafetyService(db).add_circle_member(
+        owner_id=current.user.id,
+        member_user_id=payload.user_id,
+    )
+
+
+@router.delete("/trusted-circles/members/{user_id}", response_model=TrustedCircleResponse)
+async def remove_circle_member(
+    user_id: uuid.UUID,
+    current: AuthenticatedUser = Depends(require_authenticated),
+    db: AsyncSession = Depends(get_db),
+) -> TrustedCircleResponse:
+    return await SafetyService(db).remove_circle_member(
+        owner_id=current.user.id,
+        member_user_id=user_id,
+    )
+
+
+@router.delete("/trusted-circles/{circle_id}/leave", response_model=MessageResponse)
+async def leave_circle(
+    circle_id: uuid.UUID,
+    current: AuthenticatedUser = Depends(require_authenticated),
+    db: AsyncSession = Depends(get_db),
+) -> MessageResponse:
+    await SafetyService(db).leave_circle(circle_id=circle_id, user_id=current.user.id)
+    return MessageResponse(message="Left circle")
 
 
 @router.post("/trusted-circles/{circle_id}/invite", response_model=InviteResponse, status_code=status.HTTP_201_CREATED)

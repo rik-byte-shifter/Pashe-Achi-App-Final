@@ -6,6 +6,7 @@ from app.api.v1 import (
     assistant,
     auth,
     chat,
+    connections,
     contacts,
     hazards,
     notifications,
@@ -18,6 +19,7 @@ from app.api.v1 import (
 api_router = APIRouter()
 api_router.include_router(auth.router)
 api_router.include_router(users.router)
+api_router.include_router(connections.router)
 api_router.include_router(admin.router)
 api_router.include_router(sos.router)
 api_router.include_router(alerts.router)

@@ -1,9 +1,6 @@
-import 'dart:io';
-
 import 'package:drift/drift.dart';
-import 'package:drift/native.dart';
-import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
+
+import 'app_database_native.dart' if (dart.library.js_interop) 'app_database_web.dart';
 
 part 'app_database.g.dart';
 
@@ -59,7 +56,7 @@ class CachedContacts extends Table {
 
 @DriftDatabase(tables: [CachedUsers, QueuedSosEvents, CachedAlerts, CachedContacts])
 class AppDatabase extends _$AppDatabase {
-  AppDatabase() : super(_openConnection());
+  AppDatabase() : super(openAppDatabaseConnection());
 
   AppDatabase.forTesting(super.executor);
 
@@ -76,12 +73,4 @@ class AppDatabase extends _$AppDatabase {
       (select(cachedUsers)..limit(1)).getSingleOrNull();
 
   Future<void> clearUsers() => delete(cachedUsers).go();
-}
-
-LazyDatabase _openConnection() {
-  return LazyDatabase(() async {
-    final dir = await getApplicationDocumentsDirectory();
-    final file = File(p.join(dir.path, 'pashe_achi_local.sqlite'));
-    return NativeDatabase.createInBackground(file);
-  });
 }

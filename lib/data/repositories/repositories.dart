@@ -18,7 +18,7 @@ abstract class AuthRepository {
     required String password,
   });
 
-  Future<AuthUser> loginWithGoogleIdToken(String idToken);
+  Future<AuthUser> loginWithGoogleIdToken(String idToken, {String? accessToken});
 
   Future<void> logout();
   Future<void> logoutAll();

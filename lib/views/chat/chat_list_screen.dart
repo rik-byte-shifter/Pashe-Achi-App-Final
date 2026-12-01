@@ -3,6 +3,7 @@ import '../../core/app_colors.dart';
 import '../../models/chat_contact.dart';
 import '../../models/chat_thread.dart';
 import '../../services/chat_service.dart';
+import '../home/connections_screen.dart';
 import 'chat_thread_screen.dart';
 import 'package:pashe_achi_app_project/l10n/l10n.dart';
 
@@ -80,6 +81,16 @@ class _ChatListScreenState extends State<ChatListScreen> {
             ),
           ),
           const Spacer(),
+          IconButton(
+            onPressed: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const ConnectionsScreen()),
+              );
+            },
+            icon: const Icon(Icons.person_add_alt_1, color: Colors.white70),
+            tooltip: context.tr('Connections & Find People'),
+          ),
           IconButton(
             onPressed: contacts.isEmpty ? null : () => _showAllPeopleSheet(contacts),
             icon: const Icon(Icons.grid_view_rounded, color: Colors.white70),

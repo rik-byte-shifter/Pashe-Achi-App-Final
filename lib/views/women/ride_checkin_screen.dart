@@ -1,6 +1,4 @@
 import 'dart:async';
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
@@ -10,6 +8,7 @@ import 'package:latlong2/latlong.dart';
 import '../../core/di/backend_locator.dart';
 
 import '../../core/geo/bangladesh_bounds.dart';
+import '../../core/logger.dart';
 import '../../services/ai/safe_walk_monitor.dart';
 import '../../services/cloudinary_storage_service.dart';
 import '../../services/routing/nominatim_service.dart';
@@ -33,7 +32,7 @@ class _RideCheckInScreenState extends State<RideCheckInScreen> {
   final _share = LiveShareService();
   final _map = MapController();
   String _vehicle = 'CNG';
-  File? _photo;
+  XFile? _photo;
   bool _busy = false;
   bool _sharing = false;
   SafeWalkMonitor? _walk;
@@ -105,10 +104,11 @@ class _RideCheckInScreenState extends State<RideCheckInScreen> {
         },
       )..start();
       _watchArrival(destination);
-    } catch (_) {
+    } catch (error) {
+      appLog('Ride start failed: $error');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(context.tr('The ride route needs an OpenRouteService key.'))),
+          SnackBar(content: Text(context.tr('Could not start the ride. Check location permission and internet, then try again.'))),
         );
       }
     } finally {
@@ -238,7 +238,7 @@ class _RideCheckInScreenState extends State<RideCheckInScreen> {
         TextButton(
           onPressed: () async {
             final image = await ImagePicker().pickImage(source: ImageSource.camera);
-            if (image != null) setState(() => _photo = File(image.path));
+            if (image != null) setState(() => _photo = image);
           },
           child: Text(_photo == null ? 'Photo of the vehicle' : 'Photo saved on this phone until upload'),
         ),

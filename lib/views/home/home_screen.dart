@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:lottie/lottie.dart';
 import '../../core/app_colors.dart';
+import '../../core/di/backend_locator.dart';
 import '../../widgets/custom_bottom_nav_bar.dart';
 import '../auth/login_screen.dart';
 import 'package:pashe_achi_app_project/views/profile/profile_screen.dart';
@@ -20,7 +23,10 @@ import 'package:pashe_achi_app_project/services/ai/area_digest.dart';
 import 'package:pashe_achi_app_project/views/home/hazard_screen.dart';
 import 'package:pashe_achi_app_project/views/home/hazards_v2_screen.dart';
 import 'package:pashe_achi_app_project/core/locale_controller.dart';
+import 'package:pashe_achi_app_project/views/women/circle_screen.dart';
 import 'package:pashe_achi_app_project/views/women/women_safety_hub.dart';
+import 'package:pashe_achi_app_project/views/home/circle_sos_detail_screen.dart';
+import 'package:pashe_achi_app_project/views/home/connections_screen.dart';
 import 'package:pashe_achi_app_project/views/home/scam_check_screen.dart';
 import 'package:pashe_achi_app_project/views/home/nearest_help_screen.dart';
 import 'package:pashe_achi_app_project/views/home/emergency_contacts_screen.dart';
@@ -196,6 +202,7 @@ class HomeContent extends StatelessWidget {
             physics: const BouncingScrollPhysics(),
             child: Column(
               children: [
+                const _ActiveCircleSosBanner(),
                 Container(
                   margin: const EdgeInsets.fromLTRB(16, 16, 16, 12),
                   padding: const EdgeInsets.all(20),
@@ -281,6 +288,28 @@ class HomeContent extends StatelessWidget {
                   padding: const EdgeInsets.symmetric(horizontal: 16),
                   child: Column(
                     children: [
+                    _buildFeatureCard(
+                      icon: Icons.shield_moon_rounded,
+                      title: context.tr('Close Circle'),
+                      subtitle: context.tr('Select trusted people who get your SOS & live location.'),
+                      color: AppColors.neonPink,
+                      context: context,
+                      onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(builder: (context) => const CircleScreen()),
+                      ),
+                    ),
+                    _buildFeatureCard(
+                      icon: Icons.people_alt_rounded,
+                      title: context.tr('Connections'),
+                      subtitle: context.tr('Find and add registered users to your network.'),
+                      color: AppColors.electricSapphire,
+                      context: context,
+                      onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(builder: (context) => const ConnectionsScreen()),
+                      ),
+                    ),
                     _buildFeatureCard(
                       icon: Icons.map_rounded,
                       title: context.tr('Alert Map'),
@@ -542,6 +571,98 @@ class HomeContent extends StatelessWidget {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _ActiveCircleSosBanner extends StatefulWidget {
+  const _ActiveCircleSosBanner();
+
+  @override
+  State<_ActiveCircleSosBanner> createState() => _ActiveCircleSosBannerState();
+}
+
+class _ActiveCircleSosBannerState extends State<_ActiveCircleSosBanner> {
+  List<Map<String, dynamic>> _active = const [];
+  StreamSubscription? _wsSub;
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+    _wsSub = BackendLocator.instance.wsClient.events.listen((event) {
+      if (event.eventType == 'sos_alert' ||
+          event.eventType == 'sos.created' ||
+          event.eventType == 'sos.resolved' ||
+          event.eventType == 'sos.acknowledged' ||
+          event.eventType == 'circle_added' ||
+          event.eventType == 'notification') {
+        _load();
+      }
+    });
+    _timer = Timer.periodic(const Duration(seconds: 8), (_) => _load());
+  }
+
+  @override
+  void dispose() {
+    _wsSub?.cancel();
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    if (BackendLocator.instance.authRepository.currentUser == null) return;
+    try {
+      final raw = await BackendLocator.instance.apiClient
+          .get<List<dynamic>>('/sos/circle/feed', queryParameters: {'active_only': true});
+      if (!mounted) return;
+      setState(() {
+        _active = raw.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+      });
+    } catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_active.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+      child: Column(
+        children: [
+          for (final sos in _active)
+            Card(
+              color: Colors.red.shade900,
+              margin: const EdgeInsets.only(bottom: 8),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+              child: ListTile(
+                leading: const Icon(Icons.sos, color: Colors.white, size: 30),
+                title: Text(
+                  '🚨 ${sos['sender_name'] ?? 'Circle Member'} triggered SOS!',
+                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+                ),
+                subtitle: Text(
+                  sos['description']?.toString() ?? 'Tap to view live location and help',
+                  style: const TextStyle(color: Colors.white70),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                trailing: const Icon(Icons.arrow_forward_ios, color: Colors.white, size: 16),
+                onTap: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => CircleSosDetailScreen(
+                        sosId: sos['id'].toString(),
+                        initialData: sos,
+                      ),
+                    ),
+                  ).then((_) => _load());
+                },
+              ),
+            ),
+        ],
       ),
     );
   }
