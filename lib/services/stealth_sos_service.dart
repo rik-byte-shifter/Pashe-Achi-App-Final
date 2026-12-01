@@ -425,7 +425,9 @@ class StealthSosService {
     _dismissCancelDialog();
     _lastTriggeredAt = DateTime.now();
     _fallCooldownUntil = DateTime.now().add(_fallCooldown);
+    _screamCooldownUntil = DateTime.now().add(_fallCooldown);
     _gesture?.suppressFor(_fallCooldown);
+    _screamDetector?.resetTrigger();
     appLog('Stealth SOS cancelled by user');
   }
 
@@ -526,7 +528,9 @@ class StealthSosService {
     NotificationService.cancelStealthConfirm();
     _lastTriggeredAt = DateTime.now();
     _fallCooldownUntil = DateTime.now().add(_fallCooldown);
+    _screamCooldownUntil = DateTime.now().add(_fallCooldown);
     _gesture?.suppressFor(_fallCooldown);
+    _screamDetector?.resetTrigger();
     appLog('Stealth SOS cancelPending()');
   }
 
