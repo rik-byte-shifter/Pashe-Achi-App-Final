@@ -81,9 +81,13 @@ class _AiPrivacyScreenState extends State<AiPrivacyScreen> {
               style: const TextStyle(color: Colors.white54, fontSize: 12),
             ),
           ),
+          _switch('Always-on scream detection (On-device ML)', consent.voiceTrigger, 'voiceTrigger', (v) async {
+            await StealthSosService.instance.setScreamEnabled(v);
+            if (mounted) setState(() {});
+          }),
           ListTile(
-            title: Text(context.tr('Voice / Scream Detection (On-device ML)'), style: const TextStyle(color: Colors.white)),
-            subtitle: Text(context.tr('Uses acoustic_model.tflite on-device when you start listening. Audio stays on your phone.'),
+            title: Text(context.tr('Voice / Scream Detection Meter & Test'), style: const TextStyle(color: Colors.white)),
+            subtitle: Text(context.tr('Uses acoustic_model.tflite on-device across the app when enabled. Audio stays on your phone.'),
               style: const TextStyle(color: Colors.white70),
             ),
             trailing: const Icon(Icons.chevron_right, color: Colors.white54),

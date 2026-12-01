@@ -1,12 +1,10 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
-import 'package:geolocator/geolocator.dart';
 
-import '../../services/sos_service.dart';
-import '../../services/women/scream_detector.dart';
-import '../home/notify_contacts_screen.dart';
-import '../home/sos_screen.dart';
+import '../../services/ai/ai_consent.dart';
+import '../../services/stealth_sos_service.dart';
 import 'quick_exit.dart';
 import 'package:pashe_achi_app_project/l10n/l10n.dart';
 
@@ -18,135 +16,69 @@ class ScreamScreen extends StatefulWidget {
 }
 
 class _ScreamScreenState extends State<ScreamScreen> {
-  ScreamDetector? _detector;
+  StreamSubscription<({double level, double confidence})>? _levelSub;
   bool _on = false;
-  bool _dialogOpen = false;
   String? _note;
   double _level = 0;
   double _confidence = 0;
 
-  Future<void> _toggle(bool value) async {
-    if (!value) {
-      await _detector?.stop();
+  @override
+  void initState() {
+    super.initState();
+    _on = StealthSosService.instance.isScreamActive || AiConsent.instance.voiceTrigger;
+    if (_on) {
+      _note = _statusNote(StealthSosService.instance.screamBackend);
+    }
+    _levelSub = StealthSosService.instance.screamLevels.listen((sample) {
+      if (!mounted) return;
       setState(() {
-        _on = false;
-        _detector = null;
-        _level = 0;
-        _confidence = 0;
+        _level = sample.level;
+        _confidence = sample.confidence;
       });
-      return;
-    }
-    final detector = ScreamDetector(
-      onDetected: _confirm,
-      onLevel: (level, confidence) {
-        if (!mounted || _dialogOpen) return;
-        setState(() {
-          _level = level;
-          _confidence = confidence;
-        });
-      },
-    );
-    final started = await detector.start();
-    if (!started) {
-      setState(() => _note = 'Microphone permission is required. Detection stays off until you allow it.');
-      return;
-    }
-    setState(() {
-      _detector = detector;
-      _on = true;
-      _note = detector.backend == 'tflite'
-          ? 'Listening with YAMNet + loudness fallback. Scream or shout near the phone — a confirm dialog appears before SOS.'
-          : 'Listening with on-device loudness detection. Scream or shout near the phone — a confirm dialog appears before SOS.';
     });
   }
 
-  void _confirm() {
-    if (!mounted || _dialogOpen) return;
-    _dialogOpen = true;
-    var seconds = 300;
-    Timer? timer;
-    showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (dialogContext) {
-        return StatefulBuilder(builder: (context, setLocal) {
-          timer ??= Timer.periodic(const Duration(seconds: 1), (_) {
-            seconds -= 1;
-            if (seconds <= 0) {
-              timer?.cancel();
-              Navigator.pop(dialogContext);
-              _dialogOpen = false;
-              _sendAutoSos();
-              return;
-            }
-            if (context.mounted) {
-              setLocal(() {});
-            }
-          });
-          final mins = (seconds ~/ 60).toString().padLeft(2, '0');
-          final secs = (seconds % 60).toString().padLeft(2, '0');
-          return AlertDialog(
-            title: Text(context.tr('Are you OK?')),
-            content: Text(
-              'Loud emergency voice/scream detected.\nSending SOS to your emergency contacts in $mins:$secs unless you tap "I am OK".',
-            ),
-            actions: [
-              TextButton(
-                onPressed: () {
-                  timer?.cancel();
-                  Navigator.pop(dialogContext);
-                  _dialogOpen = false;
-                  _detector?.resetTrigger();
-                },
-                child: Text(context.tr('I am OK')),
-              ),
-              FilledButton(
-                onPressed: () {
-                  timer?.cancel();
-                  Navigator.pop(dialogContext);
-                  _dialogOpen = false;
-                  _sendAutoSos();
-                },
-                child: Text(context.tr('Send SOS now')),
-              ),
-            ],
-          );
-        });
-      },
-    ).whenComplete(() => _dialogOpen = false);
+  String _statusNote(String backend) {
+    return backend == 'tflite'
+        ? 'Listening across the whole app with YAMNet + loudness fallback. Scream or shout near the phone — an "Are you OK?" confirm dialog appears anywhere in the app before SOS.'
+        : 'Listening across the whole app with on-device loudness detection. Scream or shout near the phone — an "Are you OK?" confirm dialog appears anywhere in the app before SOS.';
   }
 
-  Future<void> _sendAutoSos() async {
-    final result = await SosService.instance.send(isStealth: true);
-    if (!mounted) return;
-    if (result is SosCreated || result is SosQueuedOffline) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            result is SosQueuedOffline
-                ? context.tr('SOS queued offline. Will send automatically when online.')
-                : context.tr('SOS alert sent to your emergency contacts.'),
-          ),
-        ),
-      );
+  Future<void> _toggle(bool value) async {
+    if (kIsWeb && value) {
+      setState(() {
+        _on = false;
+        _note = 'Always-on microphone scream detection is only available on mobile devices.';
+      });
       return;
     }
-    await _send();
-  }
-
-  Future<void> _send() async {
+    final started = await StealthSosService.instance.setScreamEnabled(value);
     if (!mounted) return;
-    await Navigator.push(context, MaterialPageRoute(builder: (_) => const SosScreen()));
-    try {
-      final position = await Geolocator.getCurrentPosition();
-      if (!mounted) return;
-      await showNotifyContactsSheet(context, latitude: position.latitude, longitude: position.longitude);
-    } catch (_) {}
+    if (!value) {
+      setState(() {
+        _on = false;
+        _level = 0;
+        _confidence = 0;
+        _note = null;
+      });
+      return;
+    }
+    if (!started) {
+      setState(() {
+        _on = false;
+        _note = 'Microphone permission is required. Detection stays off until you allow it.';
+      });
+      return;
+    }
+    setState(() {
+      _on = true;
+      _note = _statusNote(StealthSosService.instance.screamBackend);
+    });
   }
 
   @override
   void dispose() {
-    _detector?.stop();
+    _levelSub?.cancel();
     super.dispose();
   }
 
@@ -161,7 +93,10 @@ class _ScreamScreenState extends State<ScreamScreen> {
         SwitchListTile(
           value: _on,
           onChanged: _toggle,
-          title: Text(context.tr('Listen while this screen is open')),
+          title: Text(context.tr('Always-on scream detection')),
+          subtitle: Text(
+            context.tr('Keeps listening across all screens while the app is open.'),
+          ),
         ),
         if (_on) ...[
           const SizedBox(height: 8),
